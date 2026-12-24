@@ -1,0 +1,1173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#145c45">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>German Word Tracker</title>
+  <style>
+    :root {
+      --bg: #e7efe6;
+      --ink: #1c241c;
+      --muted: #5d6b60;
+      --line: rgba(20, 60, 40, 0.14);
+      --card: rgba(255, 252, 246, 0.92);
+      --accent: #145c45;
+      --accent-ink: #f3fff8;
+      --danger: #8a2e2e;
+      --shadow: 0 10px 30px rgba(28, 48, 34, 0.06);
+      color-scheme: light;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #141a16;
+        --ink: #f3f6f1;
+        --muted: #b4c0b6;
+        --line: rgba(232, 240, 230, 0.14);
+        --card: rgba(28, 36, 31, 0.94);
+        --accent: #1f8a66;
+        --accent-ink: #f3fff8;
+        --danger: #ffb4b4;
+        --shadow: none;
+        color-scheme: dark;
+      }
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--ink);
+      font: 17px/1.45 "Avenir Next", "Segoe UI", sans-serif;
+      background-color: var(--bg);
+      background-image: repeating-linear-gradient(
+        to bottom,
+        transparent,
+        transparent 27px,
+        var(--line) 28px
+      );
+    }
+
+    main {
+      width: min(100%, 38rem);
+      margin: 0 auto;
+      padding: calc(20px + env(safe-area-inset-top)) 18px calc(92px + env(safe-area-inset-bottom));
+    }
+
+    .kicker {
+      margin: 0 0 4px;
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      margin: 0;
+      font-family: Palatino, "Palatino Linotype", "Iowan Old Style", Georgia, serif;
+      font-size: 2.35rem;
+      font-weight: 600;
+      letter-spacing: -0.03em;
+      line-height: 1.05;
+      overflow-wrap: anywhere;
+    }
+
+    .lede {
+      max-width: 34em;
+      margin: 10px 0 0;
+      color: var(--muted);
+    }
+
+    .lede[hidden] { display: none; }
+
+    .search,
+    .title-field {
+      display: block;
+      width: 100%;
+      margin-top: 16px;
+      min-height: 48px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: var(--card);
+      color: var(--ink);
+      font: inherit;
+    }
+
+    .search[hidden] { display: none; }
+
+    .field-label {
+      display: block;
+      margin-top: 18px;
+      color: var(--muted);
+      font-size: 0.82rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .meta {
+      min-height: 1.2em;
+      margin: 10px 0 0;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .meta[hidden] { display: none; }
+
+    .actions {
+      display: grid;
+      gap: 10px;
+      margin-top: 22px;
+    }
+
+    .shoot,
+    .ghost,
+    .back,
+    .card {
+      font: inherit;
+      cursor: pointer;
+    }
+
+    .shoot,
+    .ghost {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 52px;
+      padding: 12px 16px;
+      border-radius: 14px;
+      font-weight: 600;
+      text-align: center;
+    }
+
+    .shoot {
+      background: var(--accent);
+      color: var(--accent-ink);
+      box-shadow: var(--shadow);
+      border: 0;
+    }
+
+    .ghost,
+    .back {
+      background: transparent;
+      color: var(--ink);
+      border: 1px solid var(--line);
+    }
+
+    .back {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      margin: 0 0 12px;
+      padding: 8px 14px;
+      border-radius: 12px;
+      font-weight: 600;
+    }
+
+    .shoot input,
+    .ghost input {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    .shoot:focus-within,
+    .ghost:focus-within,
+    .back:focus-visible,
+    .card:focus-visible,
+    .search:focus-visible,
+    .title-field:focus-visible,
+    .sheet tbody tr:focus-visible,
+    .tabs a:focus-visible {
+      outline: 3px solid var(--accent);
+      outline-offset: 3px;
+    }
+
+    body.is-busy .shoot,
+    body.is-busy .ghost {
+      opacity: 0.55;
+      pointer-events: none;
+    }
+
+    .status {
+      min-height: 1.45em;
+      margin: 16px 0 0;
+      font-weight: 600;
+    }
+
+    .status.is-error,
+    .empty.is-error { color: var(--danger); }
+
+    .status[hidden] { display: none; }
+
+    .list {
+      display: grid;
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .card {
+      width: 100%;
+      padding: 12px 14px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--card);
+      color: inherit;
+      text-align: left;
+    }
+
+    .word-top,
+    .lemma {
+      min-width: 0;
+    }
+
+    .lemma {
+      margin: 0;
+      font-family: Palatino, "Palatino Linotype", Georgia, serif;
+      font-size: 1.35rem;
+      line-height: 1.2;
+      overflow-wrap: anywhere;
+    }
+
+    .article {
+      margin-right: 0.2em;
+      color: var(--muted);
+      font-family: "Avenir Next", "Segoe UI", sans-serif;
+      font-size: 0.72em;
+      font-style: italic;
+    }
+
+    .when,
+    .gloss,
+    .example,
+    .counts {
+      margin: 4px 0 0;
+      overflow-wrap: anywhere;
+    }
+
+    .when,
+    .counts {
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .when { font-size: 0.95rem; }
+    .gloss { font-weight: 600; }
+
+    .example {
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+
+    .counts { font-size: 0.92rem; }
+
+    .empty {
+      margin: 14px 0 0;
+      color: var(--muted);
+    }
+
+    .empty[hidden] { display: none; }
+
+    .table-wrap {
+      margin-top: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--card);
+    }
+
+    .sheet {
+      width: 100%;
+      table-layout: fixed;
+      border-collapse: collapse;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .sheet th,
+    .sheet td {
+      padding: 10px 6px;
+      text-align: left;
+      vertical-align: middle;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .sheet th:nth-child(1),
+    .sheet td:nth-child(1) { width: 30%; }
+    .sheet th:nth-child(2),
+    .sheet td:nth-child(2) { width: 17%; }
+    .sheet th:nth-child(3),
+    .sheet td:nth-child(3) { width: 16%; }
+    .sheet th:nth-child(4),
+    .sheet td:nth-child(4) { width: 19%; }
+    .sheet th:nth-child(5),
+    .sheet td:nth-child(5) { width: 18%; }
+
+    .sheet th {
+      color: var(--muted);
+      font-size: 0.68rem;
+      font-weight: 700;
+      letter-spacing: 0;
+      line-height: 1.15;
+      text-transform: uppercase;
+      overflow-wrap: break-word;
+    }
+
+    .sheet tbody tr {
+      cursor: pointer;
+    }
+
+    .sheet tbody tr:last-child td { border-bottom: 0; }
+
+    .sheet .title {
+      font-weight: 600;
+      overflow-wrap: break-word;
+    }
+
+    .sheet td.when,
+    .sheet td.num { white-space: nowrap; }
+
+    .sheet .num { text-align: right; }
+
+    .sheet td.photo { white-space: nowrap; }
+
+    .view {
+      display: inline-block;
+      max-width: 100%;
+      min-height: 36px;
+      padding: 6px 8px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: transparent;
+      color: var(--ink);
+      font: inherit;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      box-sizing: border-box;
+    }
+
+    .view:focus-visible {
+      outline: 3px solid var(--accent);
+      outline-offset: 3px;
+    }
+
+    .viewer {
+      position: fixed;
+      inset: 0;
+      z-index: 5;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 12px;
+      background: rgba(20, 28, 22, 0.72);
+    }
+
+    .viewer[hidden] { display: none; }
+
+    .viewer-card {
+      width: min(100%, 38rem);
+      max-height: calc(100vh - 24px);
+      overflow: auto;
+      padding: 14px;
+      border-radius: 16px;
+      background: var(--bg);
+    }
+
+    .viewer-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    #viewer-image {
+      display: block;
+      width: 100%;
+      height: auto;
+      margin-top: 12px;
+      border-radius: 12px;
+      background: var(--card);
+    }
+
+    #viewer-image:not([src]) { display: none; }
+
+    .tabs {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 2;
+      padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+      background: var(--bg);
+      border-top: 1px solid var(--line);
+    }
+
+    .tabs nav {
+      width: min(100%, 38rem);
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .tabs a {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      padding: 8px 6px;
+      border-radius: 12px;
+      color: var(--ink);
+      font-weight: 600;
+      text-align: center;
+      text-decoration: none;
+    }
+
+    .tabs a.is-on {
+      background: var(--accent);
+      color: var(--accent-ink);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="kicker">German</p>
+    <h1 id="title">Word tracker</h1>
+    <p id="lede" class="lede">Name the photo, then capture a page, a sign, or a note.</p>
+    <input id="search" class="search" type="search" placeholder="Search German, English, examples" autocomplete="off" spellcheck="false" aria-label="Search">
+    <p id="meta" class="meta" hidden></p>
+
+    <section id="screen-capture">
+      <label class="field-label" for="photo-title">Title</label>
+      <input id="photo-title" class="title-field" type="text" maxlength="80" placeholder="Chapter 1" autocomplete="off" enterkeyhint="done">
+      <div class="actions">
+        <label class="shoot">
+          <input id="file-camera" type="file" accept="image/*" capture="environment">
+          Capture
+        </label>
+        <label class="ghost">
+          <input id="file-library" type="file" accept="image/*">
+          Choose a picture
+        </label>
+      </div>
+      <p id="status" class="status" role="status" hidden></p>
+    </section>
+
+    <section id="screen-list" hidden>
+      <p id="empty" class="empty" hidden></p>
+      <div id="list" class="list"></div>
+    </section>
+  </main>
+
+  <div class="tabs">
+    <nav aria-label="Screens">
+      <a id="tab-capture" href="#capture">Capture</a>
+      <a id="tab-uploads" href="#uploads">Uploads</a>
+      <a id="tab-words" href="#words">All words</a>
+    </nav>
+  </div>
+
+  <div id="viewer" class="viewer" hidden>
+    <div class="viewer-card" role="dialog" aria-modal="true" aria-labelledby="viewer-title">
+      <div class="viewer-bar">
+        <p id="viewer-title" class="lemma"></p>
+        <button type="button" id="viewer-close" class="back">Close</button>
+      </div>
+      <p id="viewer-status" class="status" hidden></p>
+      <img id="viewer-image" alt="">
+    </div>
+  </div>
+
+  <script>
+    var MAX_EDGE = 1600;
+    var JPEG_QUALITY = 0.7;
+    var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    var cache = { uploads: null, words: null };
+    var state = { query: '', uploads: [], words: [] };
+    var requestId = 0;
+    var loading = false;
+
+    document.getElementById('file-camera').addEventListener('change', onFile);
+    document.getElementById('file-library').addEventListener('change', onFile);
+    document.querySelector('.shoot').addEventListener('click', guardTitle_);
+    document.querySelector('.ghost').addEventListener('click', guardTitle_);
+    document.getElementById('search').addEventListener('input', onSearch_);
+    document.getElementById('photo-title').addEventListener('input', function () {
+      if (titleValue_()) setStatus_('', false);
+    });
+    document.getElementById('viewer-close').addEventListener('click', closeViewer_);
+    document.getElementById('viewer').addEventListener('click', function (event) {
+      if (event.target.id === 'viewer') closeViewer_();
+    });
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' && !document.getElementById('viewer').hidden) closeViewer_();
+    });
+    window.addEventListener('hashchange', show_);
+    show_();
+
+    function show_() {
+      var route = parseRoute_();
+      highlightTabs_(route);
+      var capture = document.getElementById('screen-capture');
+      var list = document.getElementById('screen-list');
+      document.getElementById('search').hidden = route.name === 'capture';
+      if (route.name === 'capture') {
+        loading = false;
+        capture.hidden = false;
+        list.hidden = true;
+        setHeading_('Word tracker', 'Name the photo, then capture a page, a sign, or a note.');
+        setMeta_('');
+        return;
+      }
+      capture.hidden = true;
+      list.hidden = false;
+      if (route.name === 'uploads' || route.name === 'upload') loadScreen_('uploads');
+      else loadScreen_('words');
+    }
+
+    function onSearch_() {
+      state.query = document.getElementById('search').value || '';
+      var route = parseRoute_();
+      if (route.name === 'capture' || loading) return;
+      renderRoute_(route);
+    }
+
+    function loadScreen_(kind) {
+      var cached = kind === 'uploads' ? cache.uploads : cache.words;
+      if (cached) {
+        if (kind === 'uploads') state.uploads = cached;
+        else state.words = cached;
+        loading = false;
+        renderRoute_(parseRoute_());
+        return;
+      }
+      if (!serverReady_()) {
+        if (kind === 'uploads') state.uploads = [];
+        else state.words = [];
+        loading = false;
+        renderRoute_(parseRoute_());
+        return;
+      }
+      loading = true;
+      setHeading_(kind === 'uploads' ? 'Uploads' : 'All words', '');
+      setMeta_('Loading…');
+      clearList_();
+      var id = ++requestId;
+      var runner = google.script.run
+        .withSuccessHandler(function (rows) {
+          if (id !== requestId) return;
+          loading = false;
+          if (kind === 'uploads') {
+            cache.uploads = rows || [];
+            state.uploads = cache.uploads;
+          } else {
+            cache.words = rows || [];
+            state.words = cache.words;
+          }
+          if (parseRoute_().name === 'capture') return;
+          renderRoute_(parseRoute_());
+        })
+        .withFailureHandler(function (err) {
+          if (id !== requestId) return;
+          loading = false;
+          clearList_();
+          setMeta_('');
+          setEmpty_(err && err.message ? err.message : 'Could not load the sheet.', true);
+        });
+      if (kind === 'uploads') runner.listUploads();
+      else runner.listWords();
+    }
+
+    function renderRoute_(route) {
+      if (route.name === 'uploads') renderUploads_();
+      else if (route.name === 'upload') renderUpload_(route.id);
+      else if (route.name === 'word') renderWord_(route.german);
+      else renderWords_();
+    }
+
+    function renderUploads_() {
+      setHeading_('Uploads', 'Each photo, newest first.');
+      var rows = state.uploads || [];
+      var shown = rows.filter(function (upload) {
+        return matchesQuery_(state.query, uploadHay_(upload));
+      });
+      setMeta_(countLabel_(shown.length, rows.length, 'upload'));
+      clearList_();
+      if (!rows.length) {
+        setEmpty_('No uploads yet. Capture some German text.', false);
+        return;
+      }
+      if (!shown.length) {
+        setEmpty_('No matches.', false);
+        return;
+      }
+      document.getElementById('list').appendChild(uploadTable_(shown));
+    }
+
+    function renderUpload_(id) {
+      var upload = findUpload_(id);
+      clearList_();
+      var list = document.getElementById('list');
+      list.appendChild(backButton_('#uploads', 'All uploads'));
+      if (!upload) {
+        setHeading_('Upload', '');
+        setMeta_('');
+        appendNotice_('That upload is not in the sheet.');
+        return;
+      }
+      setHeading_(displayTitle_(upload), upload.description || prettyStamp_(upload.date, upload.time));
+      var words = upload.words || [];
+      var shown = words.filter(function (word) {
+        return matchesQuery_(state.query, photoWordHay_(word, upload));
+      });
+      setMeta_(countLabel_(shown.length, words.length, 'word'));
+      if (!words.length) {
+        appendNotice_('No German words in this photo.');
+        return;
+      }
+      if (!shown.length) {
+        appendNotice_('No matches.');
+        return;
+      }
+      shown.forEach(function (word) {
+        var btn = cardButton_(function () {
+          location.hash = '#word/' + encodeURIComponent(word.german);
+        });
+        appendLemma_(btn, word);
+        appendText_(btn, 'gloss', word.english);
+        appendText_(btn, 'example', word.example);
+        appendText_(btn, 'counts', word.count + ' in this photo');
+        list.appendChild(btn);
+      });
+    }
+
+    function renderWords_() {
+      setHeading_('All words', 'Sorted by how many times each word has appeared.');
+      var rows = state.words || [];
+      var shown = rows.filter(function (word) {
+        return matchesQuery_(state.query, wordHay_(word));
+      });
+      setMeta_(countLabel_(shown.length, rows.length, 'word'));
+      clearList_();
+      if (!rows.length) {
+        setEmpty_('No words yet. Capture some German text.', false);
+        return;
+      }
+      if (!shown.length) {
+        setEmpty_('No matches.', false);
+        return;
+      }
+      var list = document.getElementById('list');
+      shown.forEach(function (word) {
+        var btn = cardButton_(function () {
+          location.hash = '#word/' + encodeURIComponent(word.german);
+        });
+        appendLemma_(btn, word);
+        appendText_(btn, 'gloss', word.english);
+        appendText_(btn, 'example', word.example);
+        appendText_(btn, 'counts', word.total + ' total · ' + word.uploads + ' ' + plural_(word.uploads, 'upload'));
+        list.appendChild(btn);
+      });
+    }
+
+    function renderWord_(german) {
+      var word = findWord_(german);
+      clearList_();
+      var list = document.getElementById('list');
+      list.appendChild(backButton_('#words', 'All words'));
+      if (!word) {
+        setHeading_('Word', '');
+        setMeta_('');
+        appendNotice_('That word is not in the sheet.');
+        return;
+      }
+      setHeading_(wordLabel_(word), word.english || '');
+      var seen = word.seen || [];
+      var shown = seen.filter(function (upload) {
+        return matchesQuery_(state.query, seenHay_(word, upload));
+      });
+      setMeta_(word.total + ' total · ' + countLabel_(shown.length, word.uploads, 'upload'));
+      if (word.example) {
+        var example = document.createElement('p');
+        example.className = 'example';
+        example.textContent = word.example;
+        list.appendChild(example);
+      }
+      if (!seen.length) {
+        appendNotice_('No photo link yet. Run migrateLegacyPhotos once for older rows.');
+        return;
+      }
+      if (!shown.length) {
+        appendNotice_('No matches.');
+        return;
+      }
+      shown.forEach(function (upload) {
+        var btn = cardButton_(function () {
+          location.hash = '#upload/' + encodeURIComponent(upload.id);
+        });
+        appendText_(btn, 'gloss', displayTitle_(upload));
+        appendWhen_(btn, upload.date, upload.time);
+        if (upload.description) appendText_(btn, 'example', upload.description);
+        appendText_(btn, 'counts', upload.count + ' in this photo');
+        list.appendChild(btn);
+      });
+    }
+
+    function onFile(event) {
+      var input = event.target;
+      var file = input.files && input.files[0];
+      input.value = '';
+      if (!file) return;
+      if (!titleValue_()) {
+        setStatus_('Add a title first.', true);
+        document.getElementById('photo-title').focus();
+        return;
+      }
+      if (!file.type || file.type.indexOf('image/') !== 0) {
+        setStatus_('Choose a photo.', true);
+        return;
+      }
+      if (!serverReady_()) {
+        setStatus_('Open this page from the deployed web app, while you are signed in to Google.', true);
+        return;
+      }
+
+      setBusy_(true);
+      setStatus_('Preparing the photo…', false);
+      var img = new Image();
+      var url = URL.createObjectURL(file);
+      img.onload = function () {
+        URL.revokeObjectURL(url);
+        var dataUrl;
+        try {
+          dataUrl = toJpeg_(img);
+        } catch (e) {
+          setBusy_(false);
+          setStatus_('Could not prepare that photo.', true);
+          return;
+        }
+        setStatus_('Reading German words…', false);
+        var title = titleValue_();
+        google.script.run
+          .withSuccessHandler(function (result) {
+            invalidate_();
+            setBusy_(false);
+            document.getElementById('photo-title').value = '';
+            setStatus_(describe_(result), false);
+            if (parseRoute_().name !== 'capture') show_();
+          })
+          .withFailureHandler(function (err) {
+            setBusy_(false);
+            setStatus_(err && err.message ? err.message : 'Something went wrong.', true);
+          })
+          .processImage(dataUrl, title);
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        setBusy_(false);
+        setStatus_('Could not open that photo.', true);
+      };
+      img.src = url;
+    }
+
+    function uploadTable_(rows) {
+      var wrap = document.createElement('div');
+      wrap.className = 'table-wrap';
+      var table = document.createElement('table');
+      table.className = 'sheet';
+      var head = document.createElement('thead');
+      var headRow = document.createElement('tr');
+      ['Title', 'Date', 'Time', 'Words found', 'Photo'].forEach(function (name, index) {
+        var th = document.createElement('th');
+        th.textContent = name;
+        th.scope = 'col';
+        if (index === 3) th.className = 'num';
+        headRow.appendChild(th);
+      });
+      head.appendChild(headRow);
+      table.appendChild(head);
+      var body = document.createElement('tbody');
+      rows.forEach(function (upload) {
+        body.appendChild(uploadRow_(upload));
+      });
+      table.appendChild(body);
+      wrap.appendChild(table);
+      return wrap;
+    }
+
+    function uploadRow_(upload) {
+      var tr = document.createElement('tr');
+      tr.tabIndex = 0;
+      tr.setAttribute('role', 'link');
+      tr.addEventListener('click', function (event) {
+        var node = event.target && event.target.nodeType === 1 ? event.target : event.target.parentElement;
+        if (node && node.closest && node.closest('button')) return;
+        openUpload_(upload.id);
+      });
+      tr.addEventListener('keydown', function (event) {
+        if (event.target !== tr) return;
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        openUpload_(upload.id);
+      });
+      appendCell_(tr, 'title', displayTitle_(upload));
+      appendCell_(tr, 'when', prettyDate_(upload.date));
+      appendCell_(tr, 'when', prettyTime_(upload.time));
+      appendCell_(tr, 'num', String(upload.found || 0));
+      var photoCell = document.createElement('td');
+      photoCell.className = 'photo';
+      if (upload.photo) photoCell.appendChild(viewButton_(upload));
+      tr.appendChild(photoCell);
+      return tr;
+    }
+
+    function viewButton_(upload) {
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'view';
+      button.textContent = 'View';
+      button.addEventListener('click', function (event) {
+        event.stopPropagation();
+        openViewer_(upload);
+      });
+      return button;
+    }
+
+    function openViewer_(upload) {
+      var viewer = document.getElementById('viewer');
+      var image = document.getElementById('viewer-image');
+      var status = document.getElementById('viewer-status');
+      document.getElementById('viewer-title').textContent = displayTitle_(upload);
+      image.removeAttribute('src');
+      image.alt = displayTitle_(upload);
+      viewer.hidden = false;
+      if (!serverReady_()) {
+        setViewerStatus_('Open this page from the deployed web app, while you are signed in to Google.', true);
+        return;
+      }
+      setViewerStatus_('Opening the photo…', false);
+      google.script.run
+        .withSuccessHandler(function (url) {
+          setViewerStatus_('', false);
+          image.src = url || '';
+        })
+        .withFailureHandler(function (err) {
+          setViewerStatus_(err && err.message ? err.message : 'Could not open that photo.', true);
+        })
+        .getUploadPhoto(upload.id);
+    }
+
+    function closeViewer_() {
+      document.getElementById('viewer').hidden = true;
+      document.getElementById('viewer-image').removeAttribute('src');
+      setViewerStatus_('', false);
+    }
+
+    function setViewerStatus_(text, isError) {
+      var el = document.getElementById('viewer-status');
+      el.textContent = text || '';
+      el.classList.toggle('is-error', !!isError && !!text);
+      el.hidden = !text;
+    }
+
+    function appendCell_(row, className, text) {
+      var td = document.createElement('td');
+      td.className = className;
+      td.textContent = text;
+      row.appendChild(td);
+    }
+
+    function openUpload_(id) {
+      location.hash = '#upload/' + encodeURIComponent(id);
+    }
+
+    function displayTitle_(upload) {
+      if (upload && upload.title) return upload.title;
+      if (isImported_(upload)) return 'Imported';
+      return prettyStamp_(upload && upload.date, upload && upload.time) || 'Upload';
+    }
+
+    function titleValue_() {
+      return String(document.getElementById('photo-title').value || '').replace(/\s+/g, ' ').trim();
+    }
+
+    function guardTitle_(event) {
+      if (titleValue_()) return;
+      event.preventDefault();
+      setStatus_('Add a title first.', true);
+      document.getElementById('photo-title').focus();
+    }
+
+    function wordLabel_(word) {
+      return word.article ? word.article + ' ' + word.german : (word.german || '');
+    }
+
+    function uploadHay_(upload) {
+      var parts = [upload.title, upload.description, upload.date, upload.time];
+      (upload.words || []).forEach(function (word) {
+        parts.push(word.german, word.article, word.english, word.example);
+        if (word.article) parts.push(word.article + ' ' + word.german);
+      });
+      return parts;
+    }
+
+    function wordHay_(word) {
+      var parts = [word.german, word.article, word.english, word.example];
+      if (word.article) parts.push(word.article + ' ' + word.german);
+      (word.seen || []).forEach(function (upload) {
+        parts.push(upload.description);
+      });
+      return parts;
+    }
+
+    function photoWordHay_(word, upload) {
+      var parts = [word.german, word.article, word.english, word.example, upload.description];
+      if (word.article) parts.push(word.article + ' ' + word.german);
+      return parts;
+    }
+
+    function seenHay_(word, upload) {
+      return [upload.title, upload.description, upload.date, upload.time, word.german, word.article, word.english, word.example];
+    }
+
+    function findUpload_(id) {
+      var want = String(id || '');
+      var rows = state.uploads || [];
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i].id === want) return rows[i];
+      }
+      return null;
+    }
+
+    function findWord_(german) {
+      var want = String(german || '').trim().toLowerCase();
+      var rows = state.words || [];
+      for (var i = 0; i < rows.length; i++) {
+        if (String(rows[i].german || '').trim().toLowerCase() === want) return rows[i];
+      }
+      return null;
+    }
+
+    function parseRoute_() {
+      var hash = String(location.hash || '').replace(/^#/, '');
+      var slash = hash.indexOf('/');
+      var name = slash === -1 ? hash : hash.slice(0, slash);
+      var rest = slash === -1 ? '' : decodeURIComponent(hash.slice(slash + 1));
+      if (name === 'uploads') return { name: 'uploads' };
+      if (name === 'upload') return { name: 'upload', id: rest };
+      if (name === 'words') return { name: 'words' };
+      if (name === 'word') return { name: 'word', german: rest };
+      return { name: 'capture' };
+    }
+
+    function highlightTabs_(route) {
+      var name = route.name;
+      if (name === 'upload') name = 'uploads';
+      if (name === 'word') name = 'words';
+      ['capture', 'uploads', 'words'].forEach(function (tab) {
+        document.getElementById('tab-' + tab).classList.toggle('is-on', tab === name);
+      });
+    }
+
+    function invalidate_() {
+      cache.uploads = null;
+      cache.words = null;
+      requestId++;
+    }
+
+    function describe_(result) {
+      var found = result && result.found ? result.found : 0;
+      var added = result && result.added ? result.added : 0;
+      var saved = 0;
+      if (result && result.saved != null) saved = result.saved;
+      else if (result && result.updated != null) saved = result.updated;
+      else saved = found > added ? found - added : 0;
+      if (!found) return 'No German words in this photo.';
+      if (added && saved) return 'Added ' + added + '. Already saved ' + saved + '.';
+      if (added) return 'Added ' + added + '.';
+      if (saved) return 'Already saved ' + saved + '.';
+      return 'No German words in this photo.';
+    }
+
+    function foldText_(value) {
+      var text = String(value == null ? '' : value).toLowerCase();
+      text = text.replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss');
+      text = text.replace(/ae/g, 'a').replace(/oe/g, 'o').replace(/ue/g, 'u').replace(/ss/g, 's');
+      return text;
+    }
+
+    function matchesQuery_(query, parts) {
+      var needle = foldText_(query).trim();
+      if (!needle) return true;
+      return foldText_((parts || []).join(' ')).indexOf(needle) !== -1;
+    }
+
+    function countLabel_(shown, total, noun) {
+      if (!String(state.query || '').trim()) return total + ' ' + plural_(total, noun);
+      return shown + ' of ' + total;
+    }
+
+    function plural_(count, word) {
+      return count === 1 ? word : word + 's';
+    }
+
+    function isImported_(upload) {
+      return String(upload && upload.id || '').indexOf('import-') === 0;
+    }
+
+    function cardButton_(onClick) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'card';
+      btn.addEventListener('click', onClick);
+      return btn;
+    }
+
+    function backButton_(hash, label) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'back';
+      btn.textContent = label;
+      btn.addEventListener('click', function () {
+        location.hash = hash;
+      });
+      return btn;
+    }
+
+    function appendLemma_(parent, word) {
+      var lemma = document.createElement('p');
+      lemma.className = 'lemma';
+      if (word.article) {
+        var article = document.createElement('span');
+        article.className = 'article';
+        article.textContent = word.article;
+        lemma.appendChild(article);
+      }
+      lemma.appendChild(document.createTextNode((word.article ? ' ' : '') + (word.german || '')));
+      parent.appendChild(lemma);
+    }
+
+    function appendWhen_(parent, date, time) {
+      var stamp = prettyStamp_(date, time);
+      if (!stamp) return;
+      var p = document.createElement('p');
+      p.className = 'when';
+      p.textContent = stamp;
+      parent.appendChild(p);
+    }
+
+    function appendText_(parent, className, text) {
+      if (text == null || text === '') return;
+      var p = document.createElement('p');
+      p.className = className;
+      p.textContent = String(text);
+      parent.appendChild(p);
+    }
+
+    function appendNotice_(text) {
+      var p = document.createElement('p');
+      p.className = 'empty';
+      p.textContent = text;
+      document.getElementById('list').appendChild(p);
+    }
+
+    function clearList_() {
+      document.getElementById('list').textContent = '';
+      setEmpty_('', false);
+    }
+
+    function setEmpty_(text, isError) {
+      var el = document.getElementById('empty');
+      el.textContent = text || '';
+      el.classList.toggle('is-error', !!isError && !!text);
+      el.hidden = !text;
+    }
+
+    function setHeading_(title, lede) {
+      document.getElementById('title').textContent = title || '';
+      var ledeEl = document.getElementById('lede');
+      ledeEl.textContent = lede || '';
+      ledeEl.hidden = !lede;
+      document.title = title ? title + ' · German Word Tracker' : 'German Word Tracker';
+    }
+
+    function setMeta_(text) {
+      var el = document.getElementById('meta');
+      el.textContent = text || '';
+      el.hidden = !text;
+    }
+
+    function prettyDate_(date) {
+      var match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date || '');
+      if (!match) return date || '';
+      return Number(match[3]) + ' ' + MONTHS[Number(match[2]) - 1];
+    }
+
+    function prettyTime_(time) {
+      return time && time.length >= 5 ? time.slice(0, 5) : (time || '');
+    }
+
+    function prettyStamp_(date, time) {
+      var day = prettyDate_(date);
+      var clock = prettyTime_(time);
+      if (day && clock) return day + ' · ' + clock;
+      return day || clock;
+    }
+
+    function toJpeg_(img) {
+      var edge = MAX_EDGE;
+      var quality = JPEG_QUALITY;
+      var dataUrl = renderJpeg_(img, edge, quality);
+      while (dataUrl.length > 900000 && edge > 640) {
+        quality = Math.max(0.45, quality - 0.1);
+        if (quality <= 0.45) edge = Math.round(edge * 0.85);
+        dataUrl = renderJpeg_(img, edge, quality);
+      }
+      return dataUrl;
+    }
+
+    function renderJpeg_(img, maxEdge, quality) {
+      var w = img.naturalWidth || img.width;
+      var h = img.naturalHeight || img.height;
+      var scale = Math.min(1, maxEdge / Math.max(w, h));
+      var canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(w * scale));
+      canvas.height = Math.max(1, Math.round(h * scale));
+      var ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL('image/jpeg', quality);
+    }
+
+    function serverReady_() {
+      return !!(window.google && google.script && google.script.run);
+    }
+
+    function setStatus_(text, isError) {
+      var el = document.getElementById('status');
+      el.textContent = text || '';
+      el.classList.toggle('is-error', !!isError && !!text);
+      el.hidden = !text;
+    }
+
+    function setBusy_(busy) {
+      document.body.classList.toggle('is-busy', busy);
+      document.getElementById('file-camera').disabled = busy;
+      document.getElementById('file-library').disabled = busy;
+      document.getElementById('photo-title').disabled = busy;
+    }
+  </script>
+</body>
+</html>
