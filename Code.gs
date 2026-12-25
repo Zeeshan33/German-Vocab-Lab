@@ -12,6 +12,7 @@
  */
 
 var MODEL = 'gemini-3.8-flash';
+var CAPTURE_PASSWORD = 'DE123';
 
 var EXACT_HEADER = 'Exact words count increase';
 var PHOTO_HEADER = 'Words count increase in photo';
@@ -58,6 +59,17 @@ var RESPONSE_SCHEMA = {
   required: ['description', 'words']
 };
 
+var LOOKUP_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    word: { type: 'STRING' },
+    gloss: { type: 'STRING' },
+    article: { type: 'STRING' },
+    example: { type: 'STRING' }
+  },
+  required: ['word', 'gloss', 'article', 'example']
+};
+
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('Index')
     .setTitle('German Word Tracker')
@@ -73,7 +85,8 @@ function listWords() {
   return loadViews_().words;
 }
 
-function processImage(dataUrl, title) {
+function processImage(dataUrl, title, password) {
+  requireCapturePassword_(password);
   var named = cleanTitle_(title);
   if (!named) throw new Error('Add a title first.');
   var blob = dataUrlToBlob_(dataUrl);
@@ -101,6 +114,21 @@ function processImage(dataUrl, title) {
         // A failed photo is only a temporary copy. Keep the original failure if trash fails.
       }
     }
+  }
+}
+
+function lookupWord(query) {
+  var asked = cleanLookupQuery_(query);
+  if (!asked) throw new Error('Type a word first.');
+  var parsed = callGeminiLookup_(asked);
+  var item = lookupItem_(parsed);
+  if (!item.german) throw new Error('Could not look up that word.');
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    return saveLookupWord_(getSpreadsheet_(), item);
+  } finally {
+    lock.releaseLock();
   }
 }
 
@@ -266,6 +294,68 @@ function savePhoto_(ss, parsed, title, photoUrl) {
   }
 
   return { found: found, added: added, saved: found - added };
+}
+
+function saveLookupWord_(ss, item) {
+  var wordsSheet = getWordsSheet_(ss);
+  var wordGrid = readGrid_(wordsSheet);
+  requireColumns_(wordGrid.headers, ['Date', 'Time', 'German', 'English', 'Article', 'Example', 'Source', EXACT_HEADER, PHOTO_HEADER]);
+
+  var records = wordRecords_(wordGrid);
+  var key = item.german.toLowerCase();
+  var prior = null;
+  records.forEach(function (row) {
+    if (!prior && row.german && row.german.toLowerCase() === key) prior = row;
+  });
+  if (prior) {
+    if (!prior.english && item.english) putCell_(prior.line, wordGrid.headers, 'English', item.english);
+    if (!prior.article && item.article) putCell_(prior.line, wordGrid.headers, 'Article', item.article);
+    if (!prior.example && item.example) putCell_(prior.line, wordGrid.headers, 'Example', item.example);
+    if (!prior.english && item.english || !prior.article && item.article || !prior.example && item.example) {
+      writeWordBody_(wordsSheet, wordGrid.headers, records);
+      formatWordSheet_(wordsSheet);
+    }
+    return {
+      added: false,
+      german: prior.german,
+      article: prior.article || item.article,
+      english: prior.english || item.english,
+      example: prior.example || item.example
+    };
+  }
+
+  var now = new Date();
+  var zone = tz_();
+  var line = blankLine_(wordGrid.headers.length);
+  putCell_(line, wordGrid.headers, 'Date', Utilities.formatDate(now, zone, 'yyyy-MM-dd'));
+  putCell_(line, wordGrid.headers, 'Time', Utilities.formatDate(now, zone, 'HH:mm:ss'));
+  putCell_(line, wordGrid.headers, 'German', item.german);
+  putCell_(line, wordGrid.headers, 'English', item.english);
+  putCell_(line, wordGrid.headers, 'Article', item.article);
+  putCell_(line, wordGrid.headers, 'Example', item.example);
+  putCell_(line, wordGrid.headers, 'Source', 'lookup');
+  putCell_(line, wordGrid.headers, EXACT_HEADER, 0);
+  putCell_(line, wordGrid.headers, PHOTO_HEADER, 0);
+  records.push({
+    german: item.german,
+    english: item.english,
+    article: item.article,
+    example: item.example,
+    source: 'lookup',
+    exact: 0,
+    times: 0,
+    line: line,
+    isNew: true
+  });
+  writeWordBody_(wordsSheet, wordGrid.headers, records);
+  formatWordSheet_(wordsSheet);
+  return {
+    added: true,
+    german: item.german,
+    article: item.article,
+    english: item.english,
+    example: item.example
+  };
 }
 
 function getSpreadsheet_() {
@@ -516,24 +606,34 @@ function newUploadId_(date, time) {
 }
 
 function callGemini_(blob) {
+  var mime = blob.getContentType() || 'image/jpeg';
+  var raw = callGeminiRaw_([
+    { text: EXTRACTION_PROMPT },
+    { inline_data: { mime_type: mime, data: Utilities.base64Encode(blob.getBytes()) } }
+  ], RESPONSE_SCHEMA);
+  return parseGeminiResponse_(raw);
+}
+
+function callGeminiLookup_(query) {
+  var raw = callGeminiRaw_([{ text: lookupPrompt_(query) }], LOOKUP_SCHEMA);
+  return parseLookupResponse_(raw);
+}
+
+function callGeminiRaw_(parts, schema) {
   var apiKey = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
   if (!apiKey) {
     throw new Error('Add GEMINI_API_KEY in Apps Script: Project settings, then Script properties.');
   }
 
-  var mime = blob.getContentType() || 'image/jpeg';
   var body = {
     contents: [{
       role: 'user',
-      parts: [
-        { text: EXTRACTION_PROMPT },
-        { inline_data: { mime_type: mime, data: Utilities.base64Encode(blob.getBytes()) } }
-      ]
+      parts: parts
     }],
     generationConfig: {
       temperature: 0,
       responseMimeType: 'application/json',
-      responseSchema: RESPONSE_SCHEMA,
+      responseSchema: schema,
       // Low stays inside the Apps Script request limit. This model rejects "minimal".
       thinkingConfig: { thinkingLevel: 'LOW' }
     }
@@ -555,7 +655,7 @@ function callGemini_(blob) {
   if (status !== 200) {
     throw new Error('Gemini request failed (' + status + '). ' + shortGeminiError_(raw));
   }
-  return parseGeminiResponse_(raw);
+  return raw;
 }
 
 function dataUrlToBlob_(dataUrl) {
@@ -791,7 +891,7 @@ function buildViews_(wordRows, uploadRows, occurrenceRows) {
       });
       seen.sort(compareUploadsDesc_);
     } else {
-      total = storedCount_(word.times);
+      total = lookupWord_(word) ? countNumber_(word.times) : storedCount_(word.times);
     }
     words.push({
       german: word.german,
@@ -799,7 +899,7 @@ function buildViews_(wordRows, uploadRows, occurrenceRows) {
       english: word.english || '',
       example: word.example || '',
       total: total,
-      uploads: occs.length ? occs.length : storedCount_(word.exact),
+      uploads: occs.length ? occs.length : (lookupWord_(word) ? countNumber_(word.exact) : storedCount_(word.exact)),
       seen: seen
     });
   });
@@ -993,6 +1093,49 @@ function cleanTitle_(raw) {
   return clip_(text, 80);
 }
 
+function requireCapturePassword_(password) {
+  if (String(password == null ? '' : password) !== CAPTURE_PASSWORD) {
+    throw new Error('Wrong password.');
+  }
+}
+
+function cleanLookupQuery_(raw) {
+  var text = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim();
+  if (!text || text.length > 60) return '';
+  return text;
+}
+
+function lookupPrompt_(query) {
+  return [
+    'Look up this vocabulary item for a German learner: ' + JSON.stringify(String(query || '')),
+    'Rules:',
+    '- If the input is German, keep that word. If the input is English, give the German equivalent.',
+    '- word: dictionary form. Nouns in nominative singular. Verbs as infinitives. Adjectives in their base form.',
+    '- Do not put an article in word. For a noun, put der, die, or das in article. Otherwise leave article empty.',
+    '- gloss: a short English translation.',
+    '- example: one short, simple German sentence that uses the word.',
+    '- If this is not a German word and not an English word with a German equivalent, return an empty word and an empty gloss.',
+    'Use the JSON schema. Do not add any other text.'
+  ].join('\n');
+}
+
+function lookupItem_(parsed) {
+  var split = splitLeadingArticle_(parsed && (parsed.word || parsed.german) || '');
+  var german = cleanLemma_(split.word);
+  var article = cleanArticle_(parsed && parsed.article) || split.article;
+  if (article && german) german = articleCapital_(german);
+  return {
+    german: german,
+    english: clip_(parsed && (parsed.gloss || parsed.english) || '', 200),
+    article: article,
+    example: clip_(parsed && parsed.example || '', 300)
+  };
+}
+
+function lookupWord_(word) {
+  return String(word && word.source || '').trim().toLowerCase() === 'lookup';
+}
+
 function clip_(raw, max) {
   var text = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim();
   if (text.length <= max) return text;
@@ -1027,6 +1170,41 @@ function matchesQuery_(query, parts) {
 }
 
 function parseGeminiResponse_(raw) {
+  var parsed = parseGeminiJson_(
+    raw,
+    'Gemini blocked this photo',
+    'Gemini returned no reading of this photo. Try a closer, sharper picture.',
+    'Gemini returned words in an unexpected shape. Try the photo again.'
+  );
+  if (Array.isArray(parsed)) return { description: '', words: parsed };
+  if (parsed && Array.isArray(parsed.words)) {
+    return {
+      description: clip_(parsed.description || '', 400),
+      words: parsed.words
+    };
+  }
+  return { description: '', words: [] };
+}
+
+function parseLookupResponse_(raw) {
+  var parsed = parseGeminiJson_(
+    raw,
+    'Gemini blocked this lookup',
+    'Gemini returned no lookup for that word.',
+    'Gemini returned a lookup in an unexpected shape.'
+  );
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Gemini returned a lookup in an unexpected shape.');
+  }
+  return {
+    word: String(parsed.word || parsed.german || '').trim(),
+    gloss: String(parsed.gloss || parsed.english || '').trim(),
+    article: String(parsed.article || '').trim(),
+    example: String(parsed.example || '').trim()
+  };
+}
+
+function parseGeminiJson_(raw, blockedPrefix, emptyMessage, shapeMessage) {
   var data;
   try {
     data = JSON.parse(raw);
@@ -1039,27 +1217,15 @@ function parseGeminiResponse_(raw) {
     var blocked = data.promptFeedback && data.promptFeedback.blockReason;
     var reason = data.error && data.error.message;
     throw new Error(blocked
-      ? 'Gemini blocked this photo (' + blocked + '). Try another picture.'
-      : (reason
-        ? clip_(reason, 240)
-        : 'Gemini returned no reading of this photo. Try a closer, sharper picture.'));
+      ? blockedPrefix + ' (' + blocked + ').' + (blockedPrefix.indexOf('photo') !== -1 ? ' Try another picture.' : '')
+      : (reason ? clip_(reason, 240) : emptyMessage));
   }
 
-  var parsed;
   try {
-    parsed = JSON.parse(stripFences_(text));
+    return JSON.parse(stripFences_(text));
   } catch (e) {
-    throw new Error('Gemini returned words in an unexpected shape. Try the photo again.');
+    throw new Error(shapeMessage);
   }
-
-  if (Array.isArray(parsed)) return { description: '', words: parsed };
-  if (parsed && Array.isArray(parsed.words)) {
-    return {
-      description: clip_(parsed.description || '', 400),
-      words: parsed.words
-    };
-  }
-  return { description: '', words: [] };
 }
 
 function geminiText_(data) {

@@ -88,6 +88,7 @@ Do not rename or reorder those columns.
 
 - **Exact words count increase** (column H when the sheet still has the original order) is how many photos contained that word. One photo adds 1, even if the word is printed three times.
 - **Words count increase in photo** (column I in that same order) is the total number of visible copies across those photos. A word seen once, then three times in the next photo, becomes 2 and 4.
+- **Source** is `photo` for a word first seen in a picture, or `lookup` for a word added from Ask LLM.
 
 Those two numbers are written from the Occurrences tab. They are not formulas.
 
@@ -103,7 +104,9 @@ Those two numbers are written from the Occurrences tab. They are not formulas.
 
 `Count` is how many times that word appears in that one photo. A word’s total is the sum of its Count cells. The number of uploads is how many of those rows it has.
 
-The page has three screens: **Capture**, **Uploads**, and **All words**. Capture asks for a title and has no search box. Search on Uploads and All words matches the title, German (with or without the article), English, example sentences, and photo descriptions. `ä` matches `ae` and `a`, and the same for `ö` / `oe` / `o`, `ü` / `ue` / `u`, and `ß` / `ss`.
+The page has three screens: **All words**, **Uploads**, and **Capture**. All words is the first tab and the screen that opens by default. Capture is last. Opening Capture asks for the password `DE123`. Capture then asks for a title and has no search box. Search on Uploads and All words matches the title, German (with or without the article), English, example sentences, and photo descriptions. `ä` matches `ae` and `a`, and the same for `ö` / `oe` / `o`, `ü` / `ue` / `u`, and `ß` / `ss`.
+
+On All words only, if a search finds no match, the search field shows **Ask LLM**. That sends the typed word to Gemini, saves the German dictionary form, English meaning, article, and example sentence on the Words sheet, and lists it under All words. A looked-up word starts with no photo counts. The Uploads screen does not have this button.
 
 ## Older photos
 

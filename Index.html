@@ -85,6 +85,13 @@
 
     .lede[hidden] { display: none; }
 
+    .search-wrap {
+      position: relative;
+      margin-top: 16px;
+    }
+
+    .search-wrap[hidden] { display: none; }
+
     .search,
     .title-field {
       display: block;
@@ -99,7 +106,30 @@
       font: inherit;
     }
 
-    .search[hidden] { display: none; }
+    .search-wrap .search {
+      margin-top: 0;
+    }
+
+    .ask-llm {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      bottom: 6px;
+      min-width: 88px;
+      padding: 0 10px;
+      border: 0;
+      border-radius: 10px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font: inherit;
+      font-size: 0.92rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .ask-llm[hidden] { display: none; }
+
+    .search-wrap.has-ask .search { padding-right: 108px; }
 
     .field-label {
       display: block;
@@ -188,6 +218,7 @@
     .card:focus-visible,
     .search:focus-visible,
     .title-field:focus-visible,
+    .ask-llm:focus-visible,
     .sheet tbody tr:focus-visible,
     .tabs a:focus-visible {
       outline: 3px solid var(--accent);
@@ -195,7 +226,9 @@
     }
 
     body.is-busy .shoot,
-    body.is-busy .ghost {
+    body.is-busy .ghost,
+    body.is-busy .ask-llm,
+    body.is-busy .search {
       opacity: 0.55;
       pointer-events: none;
     }
@@ -443,12 +476,16 @@
 <body>
   <main>
     <p class="kicker">German</p>
-    <h1 id="title">Word tracker</h1>
-    <p id="lede" class="lede">Name the photo, then capture a page, a sign, or a note.</p>
-    <input id="search" class="search" type="search" placeholder="Search German, English, examples" autocomplete="off" spellcheck="false" aria-label="Search">
+    <h1 id="title">All words</h1>
+    <p id="lede" class="lede">Sorted by how many times each word has appeared.</p>
+    <div id="search-wrap" class="search-wrap">
+      <input id="search" class="search" type="search" placeholder="Search German, English, examples" autocomplete="off" spellcheck="false" aria-label="Search">
+      <button type="button" id="ask-llm" class="ask-llm" hidden>Ask LLM</button>
+    </div>
+    <p id="lookup-status" class="status" role="status" hidden></p>
     <p id="meta" class="meta" hidden></p>
 
-    <section id="screen-capture">
+    <section id="screen-capture" hidden>
       <label class="field-label" for="photo-title">Title</label>
       <input id="photo-title" class="title-field" type="text" maxlength="80" placeholder="Chapter 1" autocomplete="off" enterkeyhint="done">
       <div class="actions">
@@ -464,7 +501,7 @@
       <p id="status" class="status" role="status" hidden></p>
     </section>
 
-    <section id="screen-list" hidden>
+    <section id="screen-list">
       <p id="empty" class="empty" hidden></p>
       <div id="list" class="list"></div>
     </section>
@@ -472,10 +509,24 @@
 
   <div class="tabs">
     <nav aria-label="Screens">
-      <a id="tab-capture" href="#capture">Capture</a>
-      <a id="tab-uploads" href="#uploads">Uploads</a>
       <a id="tab-words" href="#words">All words</a>
+      <a id="tab-uploads" href="#uploads">Uploads</a>
+      <a id="tab-capture" href="#capture">Capture</a>
     </nav>
+  </div>
+
+  <div id="lock" class="viewer" hidden>
+    <form id="lock-form" class="viewer-card" action="#">
+      <p class="lemma">Capture</p>
+      <p class="lede">Enter the password to open capture.</p>
+      <label class="field-label" for="capture-password">Password</label>
+      <input id="capture-password" class="title-field" type="password" autocomplete="off" enterkeyhint="done">
+      <p id="lock-status" class="status" role="status" hidden></p>
+      <div class="actions">
+        <button type="submit" class="shoot">Unlock</button>
+        <button type="button" id="lock-cancel" class="back">Cancel</button>
+      </div>
+    </form>
   </div>
 
   <div id="viewer" class="viewer" hidden>
@@ -497,50 +548,123 @@
     var state = { query: '', uploads: [], words: [] };
     var requestId = 0;
     var loading = false;
+    var captureUnlocked = false;
+    var capturePassword = '';
+    var lookingUp = false;
 
     document.getElementById('file-camera').addEventListener('change', onFile);
     document.getElementById('file-library').addEventListener('change', onFile);
-    document.querySelector('.shoot').addEventListener('click', guardTitle_);
-    document.querySelector('.ghost').addEventListener('click', guardTitle_);
+    document.querySelector('#screen-capture .shoot').addEventListener('click', guardTitle_);
+    document.querySelector('#screen-capture .ghost').addEventListener('click', guardTitle_);
     document.getElementById('search').addEventListener('input', onSearch_);
+    document.getElementById('ask-llm').addEventListener('click', askLlm_);
     document.getElementById('photo-title').addEventListener('input', function () {
       if (titleValue_()) setStatus_('', false);
     });
+    document.getElementById('lock-form').addEventListener('submit', unlockCapture_);
+    document.getElementById('lock-cancel').addEventListener('click', cancelLock_);
     document.getElementById('viewer-close').addEventListener('click', closeViewer_);
     document.getElementById('viewer').addEventListener('click', function (event) {
       if (event.target.id === 'viewer') closeViewer_();
     });
     document.addEventListener('keydown', function (event) {
-      if (event.key === 'Escape' && !document.getElementById('viewer').hidden) closeViewer_();
+      if (event.key !== 'Escape') return;
+      if (!document.getElementById('viewer').hidden) closeViewer_();
+      else if (!document.getElementById('lock').hidden) cancelLock_();
     });
     window.addEventListener('hashchange', show_);
     show_();
 
     function show_() {
       var route = parseRoute_();
+      if (route.name !== 'capture') captureUnlocked = false;
       highlightTabs_(route);
       var capture = document.getElementById('screen-capture');
       var list = document.getElementById('screen-list');
-      document.getElementById('search').hidden = route.name === 'capture';
+      var searchWrap = document.getElementById('search-wrap');
       if (route.name === 'capture') {
+        if (!captureUnlocked) {
+          openLock_();
+          searchWrap.hidden = false;
+          capture.hidden = true;
+          list.hidden = false;
+          hideAskLlm_();
+          loadScreen_('words');
+          return;
+        }
+        closeLock_();
         loading = false;
+        lookingUp = false;
+        searchWrap.hidden = true;
+        hideAskLlm_();
+        setLookupStatus_('', false);
         capture.hidden = false;
         list.hidden = true;
         setHeading_('Word tracker', 'Name the photo, then capture a page, a sign, or a note.');
         setMeta_('');
         return;
       }
+      closeLock_();
+      searchWrap.hidden = false;
       capture.hidden = true;
       list.hidden = false;
+      if (route.name !== 'words') {
+        hideAskLlm_();
+        setLookupStatus_('', false);
+      }
       if (route.name === 'uploads' || route.name === 'upload') loadScreen_('uploads');
       else loadScreen_('words');
     }
 
     function onSearch_() {
       state.query = document.getElementById('search').value || '';
+      setLookupStatus_('', false);
       var route = parseRoute_();
       if (route.name === 'capture' || loading) return;
       renderRoute_(route);
+    }
+
+    function openLock_() {
+      var lock = document.getElementById('lock');
+      lock.hidden = false;
+      setLockStatus_('', false);
+      document.getElementById('capture-password').value = '';
+      document.getElementById('capture-password').focus();
+    }
+
+    function closeLock_() {
+      document.getElementById('lock').hidden = true;
+      document.getElementById('capture-password').value = '';
+      setLockStatus_('', false);
+    }
+
+    function cancelLock_() {
+      closeLock_();
+      captureUnlocked = false;
+      capturePassword = '';
+      if (parseRoute_().name === 'capture') location.hash = '#words';
+    }
+
+    function unlockCapture_(event) {
+      event.preventDefault();
+      var typed = String(document.getElementById('capture-password').value || '');
+      if (typed !== 'DE123') {
+        setLockStatus_('Wrong password.', true);
+        document.getElementById('capture-password').focus();
+        return;
+      }
+      captureUnlocked = true;
+      capturePassword = typed;
+      closeLock_();
+      if (parseRoute_().name !== 'capture') location.hash = '#capture';
+      else show_();
+    }
+
+    function setLockStatus_(text, isError) {
+      var el = document.getElementById('lock-status');
+      el.textContent = text || '';
+      el.classList.toggle('is-error', !!isError && !!text);
+      el.hidden = !text;
     }
 
     function loadScreen_(kind) {
@@ -560,6 +684,7 @@
         return;
       }
       loading = true;
+      hideAskLlm_();
       setHeading_(kind === 'uploads' ? 'Uploads' : 'All words', '');
       setMeta_('Loading…');
       clearList_();
@@ -575,7 +700,10 @@
             cache.words = rows || [];
             state.words = cache.words;
           }
-          if (parseRoute_().name === 'capture') return;
+          if (parseRoute_().name === 'capture') {
+            if (!captureUnlocked) renderWords_();
+            return;
+          }
           renderRoute_(parseRoute_());
         })
         .withFailureHandler(function (err) {
@@ -597,6 +725,7 @@
     }
 
     function renderUploads_() {
+      hideAskLlm_();
       setHeading_('Uploads', 'Each photo, newest first.');
       var rows = state.uploads || [];
       var shown = rows.filter(function (upload) {
@@ -616,6 +745,7 @@
     }
 
     function renderUpload_(id) {
+      hideAskLlm_();
       var upload = findUpload_(id);
       clearList_();
       var list = document.getElementById('list');
@@ -660,12 +790,13 @@
       });
       setMeta_(countLabel_(shown.length, rows.length, 'word'));
       clearList_();
-      if (!rows.length) {
+      updateAskLlm_(shown.length);
+      if (!rows.length && !String(state.query || '').trim()) {
         setEmpty_('No words yet. Capture some German text.', false);
         return;
       }
       if (!shown.length) {
-        setEmpty_('No matches.', false);
+        setEmpty_(rows.length || String(state.query || '').trim() ? 'No matches.' : 'No words yet. Capture some German text.', false);
         return;
       }
       var list = document.getElementById('list');
@@ -676,12 +807,13 @@
         appendLemma_(btn, word);
         appendText_(btn, 'gloss', word.english);
         appendText_(btn, 'example', word.example);
-        appendText_(btn, 'counts', word.total + ' total · ' + word.uploads + ' ' + plural_(word.uploads, 'upload'));
+        appendText_(btn, 'counts', wordCounts_(word));
         list.appendChild(btn);
       });
     }
 
     function renderWord_(german) {
+      hideAskLlm_();
       var word = findWord_(german);
       clearList_();
       var list = document.getElementById('list');
@@ -697,7 +829,9 @@
       var shown = seen.filter(function (upload) {
         return matchesQuery_(state.query, seenHay_(word, upload));
       });
-      setMeta_(word.total + ' total · ' + countLabel_(shown.length, word.uploads, 'upload'));
+      setMeta_(word.total || word.uploads
+        ? word.total + ' total · ' + countLabel_(shown.length, word.uploads, 'upload')
+        : 'Looked up');
       if (word.example) {
         var example = document.createElement('p');
         example.className = 'example';
@@ -705,7 +839,9 @@
         list.appendChild(example);
       }
       if (!seen.length) {
-        appendNotice_('No photo link yet. Run migrateLegacyPhotos once for older rows.');
+        appendNotice_(word.total || word.uploads
+          ? 'No photo link yet. Run migrateLegacyPhotos once for older rows.'
+          : 'Not seen in a photo yet.');
         return;
       }
       if (!shown.length) {
@@ -771,7 +907,7 @@
             setBusy_(false);
             setStatus_(err && err.message ? err.message : 'Something went wrong.', true);
           })
-          .processImage(dataUrl, title);
+          .processImage(dataUrl, title, capturePassword);
       };
       img.onerror = function () {
         URL.revokeObjectURL(url);
@@ -964,11 +1100,11 @@
       var slash = hash.indexOf('/');
       var name = slash === -1 ? hash : hash.slice(0, slash);
       var rest = slash === -1 ? '' : decodeURIComponent(hash.slice(slash + 1));
+      if (name === 'capture') return { name: 'capture' };
       if (name === 'uploads') return { name: 'uploads' };
       if (name === 'upload') return { name: 'upload', id: rest };
-      if (name === 'words') return { name: 'words' };
       if (name === 'word') return { name: 'word', german: rest };
-      return { name: 'capture' };
+      return { name: 'words' };
     }
 
     function highlightTabs_(route) {
@@ -1167,6 +1303,62 @@
       document.getElementById('file-camera').disabled = busy;
       document.getElementById('file-library').disabled = busy;
       document.getElementById('photo-title').disabled = busy;
+      document.getElementById('search').disabled = busy;
+      document.getElementById('ask-llm').disabled = busy;
+    }
+
+    function updateAskLlm_(shownCount) {
+      var query = String(state.query || '').trim();
+      var show = parseRoute_().name === 'words' && !!query && !shownCount && !loading && !lookingUp;
+      document.getElementById('ask-llm').hidden = !show;
+      document.getElementById('search-wrap').classList.toggle('has-ask', show);
+    }
+
+    function hideAskLlm_() {
+      document.getElementById('ask-llm').hidden = true;
+      document.getElementById('search-wrap').classList.remove('has-ask');
+    }
+
+    function askLlm_() {
+      var query = String(document.getElementById('search').value || '').trim();
+      if (!query || lookingUp) return;
+      if (parseRoute_().name !== 'words') return;
+      if (!serverReady_()) {
+        setLookupStatus_('Open this page from the deployed web app, while you are signed in to Google.', true);
+        return;
+      }
+      lookingUp = true;
+      hideAskLlm_();
+      setBusy_(true);
+      setLookupStatus_('Looking up that word…', false);
+      google.script.run
+        .withSuccessHandler(function (result) {
+          lookingUp = false;
+          setBusy_(false);
+          invalidate_();
+          var label = result && result.german ? result.german : query;
+          setLookupStatus_(result && result.added ? 'Added ' + label + '.' : 'Already saved ' + label + '.', false);
+          if (parseRoute_().name === 'words') loadScreen_('words');
+        })
+        .withFailureHandler(function (err) {
+          lookingUp = false;
+          setBusy_(false);
+          setLookupStatus_(err && err.message ? err.message : 'Could not look up that word.', true);
+          if (parseRoute_().name === 'words') renderRoute_(parseRoute_());
+        })
+        .lookupWord(query);
+    }
+
+    function setLookupStatus_(text, isError) {
+      var el = document.getElementById('lookup-status');
+      el.textContent = text || '';
+      el.classList.toggle('is-error', !!isError && !!text);
+      el.hidden = !text;
+    }
+
+    function wordCounts_(word) {
+      if (!word.total && !word.uploads) return 'Looked up';
+      return word.total + ' total · ' + word.uploads + ' ' + plural_(word.uploads, 'upload');
     }
   </script>
 </body>

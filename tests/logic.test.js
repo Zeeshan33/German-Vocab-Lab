@@ -29,6 +29,11 @@ const {
   uploadPick_,
   fileIdFromPhoto_,
   photoFileName_,
+  requireCapturePassword_,
+  cleanLookupQuery_,
+  lookupItem_,
+  lookupWord_,
+  parseLookupResponse_,
   HEADERS,
   EXACT_HEADER,
   PHOTO_HEADER
@@ -297,6 +302,14 @@ test('sorts words by total, then German, and uploads newest first', () => {
   assert.strictEqual(beforeMigration.words[0].total, 4);
   assert.strictEqual(beforeMigration.words[0].uploads, 2);
   assert.strictEqual(beforeMigration.words[0].seen.length, 0);
+
+  const lookedUp = buildViews_([
+    { german: 'Fahrrad', english: 'bicycle', article: 'das', example: 'Das Fahrrad ist neu.', source: 'lookup', exact: 0, times: 0 }
+  ], [], []);
+  assert.strictEqual(lookedUp.words[0].german, 'Fahrrad');
+  assert.strictEqual(lookedUp.words[0].total, 0);
+  assert.strictEqual(lookedUp.words[0].uploads, 0);
+  assert.strictEqual(lookedUp.words[0].seen.length, 0);
 });
 
 test('search ignores case and matches umlauts, ae, and the article', () => {
@@ -330,6 +343,33 @@ test('a photo title is required and stays short', () => {
   assert.strictEqual(photoFileName_('a/b'), 'a-b.jpg');
 });
 
+test('capture stays locked until the password matches', () => {
+  assert.throws(() => requireCapturePassword_(''), /Wrong password/);
+  assert.throws(() => requireCapturePassword_('de123'), /Wrong password/);
+  requireCapturePassword_('DE123');
+});
+
+test('a lookup keeps the dictionary form, article, gloss, and example', () => {
+  assert.strictEqual(cleanLookupQuery_('  das Fahrrad  '), 'das Fahrrad');
+  assert.strictEqual(cleanLookupQuery_(''), '');
+  assert.strictEqual(cleanLookupQuery_('x'.repeat(61)), '');
+  const item = lookupItem_({ word: 'das fahrrad', gloss: 'bicycle', article: '', example: 'Das Fahrrad ist neu.' });
+  assert.strictEqual(item.german, 'Fahrrad');
+  assert.strictEqual(item.article, 'das');
+  assert.strictEqual(item.english, 'bicycle');
+  assert.strictEqual(item.example, 'Das Fahrrad ist neu.');
+  assert.ok(lookupWord_({ source: 'lookup' }));
+  assert.ok(!lookupWord_({ source: 'photo' }));
+
+  const parsed = parseLookupResponse_(JSON.stringify({
+    candidates: [{
+      content: { parts: [{ text: '{"word":"Fahrrad","gloss":"bicycle","article":"das","example":"Das Fahrrad ist neu."}' }] }
+    }]
+  }));
+  assert.strictEqual(parsed.word, 'Fahrrad');
+  assert.strictEqual(parsed.gloss, 'bicycle');
+});
+
 test('the page uses the same search folding and status sentence', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'Index.html'), 'utf8');
   assert.ok(html.includes('Already saved'));
@@ -341,6 +381,14 @@ test('the page uses the same search folding and status sentence', () => {
   assert.ok(html.includes("replace(/ä/g, 'ae')"));
   assert.ok(html.includes("replace(/ß/g, 'ss')"));
   assert.ok(!html.includes('innerHTML'));
+  assert.ok(html.indexOf('id="tab-words"') < html.indexOf('id="tab-uploads"'));
+  assert.ok(html.indexOf('id="tab-uploads"') < html.indexOf('id="tab-capture"'));
+  assert.ok(html.includes("return { name: 'words' }"));
+  assert.ok(html.includes('id="ask-llm"'));
+  assert.ok(html.includes('Ask LLM'));
+  assert.ok(html.includes('id="capture-password"'));
+  assert.ok(html.includes("typed !== 'DE123'"));
+  assert.ok(html.includes('.lookupWord(query)'));
 });
 
 if (!process.exitCode) console.log('all tests passed');
