@@ -24,7 +24,7 @@ Nothing in this repo calls Gemini or creates the sheet. The key never goes in th
 
 Open [Google AI Studio](https://aistudio.google.com/apikey) and create an API key. Do not add a billing account if you want to stay on the free tier. Keep the key for step 4.
 
-The free tier has daily limits. Google may use free-tier requests, including these photos, to improve its products.
+The free tier has daily limits. Flash-Lite currently allows far more free requests than Flash. Google may use free-tier requests, including these photos, to improve its products.
 
 ### 2. Create the sheet
 
@@ -114,11 +114,11 @@ Before this version, a repeated word updated one Words row and kept only the lat
 
 ## Change the model
 
-`MODEL` at the top of `Code.gs` is `gemini-3.8-flash`. That model reads images and has a free tier. Edit that one line, then deploy a new version.
+`MODEL` at the top of `Code.gs` is `gemini-3.5-flash-lite`. That model reads images, answers a one-word lookup quickly, and has a larger free-tier quota than `gemini-3.8-flash`. If it is busy, the script tries `FALLBACK_MODEL`, currently `gemini-3.1-flash-lite`. Edit those lines, then deploy a new version.
 
 ## Limits
 
 - Printed text is read more reliably than blurry photos or handwriting.
-- The free Gemini tier has daily limits. When you hit one, the page shows the error from Gemini.
+- The free Gemini tier has daily limits. Flash-Lite is the default because Flash models are often busy and capped near 20 requests a day. When a limit is hit, the page says so.
 - Words that are not German are skipped.
 - The phone does not keep its own copy of the list.

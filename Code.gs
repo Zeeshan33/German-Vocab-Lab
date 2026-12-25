@@ -4,6 +4,7 @@
  * Bound to the "German Word Tracker" spreadsheet.
  * Put your free Gemini key in Script properties as GEMINI_API_KEY.
  * Change MODEL here if you use a different Gemini model, then deploy a new version.
+ * Flash-Lite is the free-tier default: higher daily quota and lower latency than Flash.
  *
  * Words stays one row per German word. Uploads is one row per photo.
  * Occurrences links a photo to each word in it, with how many times it appears.
@@ -11,7 +12,8 @@
  * Setup steps are in README.md.
  */
 
-var MODEL = 'gemini-3.8-flash';
+var MODEL = 'gemini-3.5-flash-lite';
+var FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 var CAPTURE_PASSWORD = 'DE123';
 
 var EXACT_HEADER = 'Exact words count increase';
@@ -649,7 +651,7 @@ function callGemini_(blob) {
   var raw = callGeminiRaw_([
     { text: EXTRACTION_PROMPT },
     { inline_data: { mime_type: mime, data: Utilities.base64Encode(blob.getBytes()) } }
-  ], RESPONSE_SCHEMA);
+  ], RESPONSE_SCHEMA, 'LOW');
   return parseGeminiResponse_(raw);
 }
 
@@ -657,16 +659,17 @@ function callGeminiLookup_(query) {
   var lastError = null;
   for (var attempt = 0; attempt < 2; attempt++) {
     try {
-      var raw = callGeminiRaw_([{ text: lookupPrompt_(query) }], LOOKUP_SCHEMA);
+      var raw = callGeminiRaw_([{ text: lookupPrompt_(query) }], LOOKUP_SCHEMA, 'MINIMAL');
       return parseLookupResponse_(raw);
     } catch (error) {
       lastError = error;
+      if (/busy|quota|rate limit/i.test(String(error && error.message || ''))) throw error;
     }
   }
   throw lastError || new Error('Could not look up that word.');
 }
 
-function callGeminiRaw_(parts, schema) {
+function callGeminiRaw_(parts, schema, thinkingLevel) {
   var apiKey = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
   if (!apiKey) {
     throw new Error('Add GEMINI_API_KEY in Apps Script: Project settings, then Script properties.');
@@ -681,13 +684,35 @@ function callGeminiRaw_(parts, schema) {
       temperature: 0,
       responseMimeType: 'application/json',
       responseSchema: schema,
-      // Low stays inside the Apps Script request limit. This model rejects "minimal".
-      thinkingConfig: { thinkingLevel: 'LOW' }
+      thinkingConfig: { thinkingLevel: thinkingLevel || 'MINIMAL' }
     }
   };
 
+  var models = geminiModels_();
+  var lastStatus = 0;
+  var lastRaw = '';
+  for (var m = 0; m < models.length; m++) {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      var result = fetchGemini_(models[m], apiKey, body);
+      lastStatus = result.status;
+      lastRaw = result.raw;
+      if (result.status === 200) return result.raw;
+      if (!retryableGeminiStatus_(result.status, result.raw)) break;
+      if (attempt === 0) Utilities.sleep(1200);
+    }
+  }
+  throw new Error(geminiHttpError_(lastStatus, lastRaw));
+}
+
+function geminiModels_() {
+  var models = [MODEL];
+  if (FALLBACK_MODEL && FALLBACK_MODEL !== MODEL) models.push(FALLBACK_MODEL);
+  return models;
+}
+
+function fetchGemini_(model, apiKey, body) {
   var url = 'https://generativelanguage.googleapis.com/v1beta/models/'
-    + encodeURIComponent(MODEL)
+    + encodeURIComponent(model)
     + ':generateContent';
   var res = UrlFetchApp.fetch(url, {
     method: 'post',
@@ -696,13 +721,26 @@ function callGeminiRaw_(parts, schema) {
     payload: JSON.stringify(body),
     muteHttpExceptions: true
   });
+  return { status: res.getResponseCode(), raw: res.getContentText() };
+}
 
-  var status = res.getResponseCode();
-  var raw = res.getContentText();
-  if (status !== 200) {
-    throw new Error('Gemini request failed (' + status + '). ' + shortGeminiError_(raw));
+function retryableGeminiStatus_(status, raw) {
+  if (status === 500 || status === 503) return true;
+  if (status !== 429) return false;
+  return !dailyGeminiQuota_(raw);
+}
+
+function dailyGeminiQuota_(raw) {
+  return /PerDay|per day|daily/i.test(String(raw || ''));
+}
+
+function geminiHttpError_(status, raw) {
+  if (status === 503 || status === 500) return 'Gemini is busy right now. Try again in a moment.';
+  if (status === 429 && dailyGeminiQuota_(raw)) {
+    return 'The free daily Gemini quota is used up. Try again tomorrow.';
   }
-  return raw;
+  if (status === 429) return 'Gemini rate limit reached. Wait a minute and try again.';
+  return 'Gemini request failed (' + status + '). ' + shortGeminiError_(raw);
 }
 
 function dataUrlToBlob_(dataUrl) {

@@ -34,6 +34,9 @@ const {
   lookupItem_,
   lookupWord_,
   parseLookupResponse_,
+  geminiModels_,
+  retryableGeminiStatus_,
+  geminiHttpError_,
   HEADERS,
   EXACT_HEADER,
   PHOTO_HEADER
@@ -378,6 +381,19 @@ test('a lookup keeps the dictionary form, article, gloss, and example', () => {
   const fallback = lookupItem_({ word: '', gloss: 'bicycle', article: 'das', example: 'Das Fahrrad ist neu.' }, 'Fahrrad');
   assert.strictEqual(fallback.german, 'Fahrrad');
   assert.strictEqual(fallback.english, 'bicycle');
+});
+
+test('free-tier lookup uses Flash-Lite and retries only busy errors', () => {
+  assert.strictEqual(JSON.stringify(geminiModels_()), JSON.stringify(['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']));
+  assert.ok(retryableGeminiStatus_(503, 'high demand'));
+  assert.ok(retryableGeminiStatus_(429, 'RESOURCE_EXHAUSTED'));
+  assert.ok(!retryableGeminiStatus_(429, 'GenerateRequestsPerDayPerProjectPerModel-FreeTier'));
+  assert.ok(!retryableGeminiStatus_(400, 'invalid'));
+  assert.strictEqual(geminiHttpError_(503, ''), 'Gemini is busy right now. Try again in a moment.');
+  assert.strictEqual(
+    geminiHttpError_(429, 'GenerateRequestsPerDayPerProjectPerModel-FreeTier'),
+    'The free daily Gemini quota is used up. Try again tomorrow.'
+  );
 });
 
 test('the page uses the same search folding and status sentence', () => {
