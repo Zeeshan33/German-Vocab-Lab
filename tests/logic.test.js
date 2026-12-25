@@ -481,6 +481,27 @@ test('quiz questions use sheet answers and skip incomplete rows', () => {
     { german: 'Hausboot', english: 'house' },
     { german: 'laufen', english: 'to run' }
   ], 'de-en'), null);
+
+  assert.strictEqual(gameContext.gameLabel_('advisor / consultant (male)'), 'advisor / consultant');
+  assert.strictEqual(gameContext.gameLabel_('advisor / consultant (female)'), 'advisor / consultant');
+  assert.strictEqual(gameContext.gameLabel_('  Berater (Male) '), 'Berater');
+  assert.strictEqual(gameContext.gameLabel_('Beraterin (Female)'), 'Beraterin');
+
+  const gendered = gameContext.makeGameQuestion_([
+    { german: 'Berater', english: 'advisor / consultant (male)', article: 'der', example: 'Der Berater hilft bei Fragen.' },
+    { german: 'Beraterin', english: 'advisor / consultant (female)', article: 'die', example: 'Sie ist eine gute Beraterin.' },
+    { german: 'Haus', english: 'house', example: 'Das Haus ist alt.' },
+    { german: 'laufen', english: 'to run', example: 'Ich laufe.' }
+  ], 'de-en');
+  assert.ok(gendered);
+  assert.ok(!/male|female/i.test(gendered.prompt));
+  gendered.options.forEach((option) => {
+    assert.ok(!/\(\s*male\s*\)/i.test(option));
+    assert.ok(!/\(\s*female\s*\)/i.test(option));
+  });
+  if (gendered.prompt === 'Berater' || gendered.prompt === 'Beraterin') {
+    assert.strictEqual(gendered.correct, 'advisor / consultant');
+  }
 });
 
 test('game history rows keep player names and wrong answers apart', () => {

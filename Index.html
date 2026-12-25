@@ -1756,12 +1756,14 @@
       var order = shuffle_(valid.slice());
       for (var i = 0; i < order.length; i++) {
         var row = order[i];
-        var correct = String(row[answerField] || '').trim();
+        var correct = gameLabel_(row[answerField]);
+        var prompt = gameLabel_(row[promptField]);
+        if (!correct || !prompt) continue;
         var wrongs = pickWrongAnswers_(valid, row, answerField, correct);
         if (wrongs.length < 2) continue;
         return {
           row: row,
-          prompt: String(row[promptField] || '').trim(),
+          prompt: prompt,
           correct: correct,
           example: String(row.example || '').trim(),
           options: shuffle_([correct].concat(wrongs)),
@@ -1773,7 +1775,7 @@
 
     function validGameRows_(rows) {
       return (rows || []).filter(function (row) {
-        return String(row && row.german || '').trim() && String(row && row.english || '').trim();
+        return gameLabel_(row && row.german) && gameLabel_(row && row.english);
       });
     }
 
@@ -1781,7 +1783,7 @@
       var seen = {};
       var count = 0;
       (rows || []).forEach(function (row) {
-        var key = answerKey_(row && row[field]);
+        var key = answerKey_(gameLabel_(row && row[field]));
         if (!key || seen[key]) return;
         seen[key] = true;
         count += 1;
@@ -1794,13 +1796,20 @@
       var pool = shuffle_((rows || []).slice());
       for (var i = 0; i < pool.length && wrongs.length < 2; i++) {
         if (pool[i] === chosen) continue;
-        var value = String(pool[i][field] || '').trim();
+        var value = gameLabel_(pool[i][field]);
         if (!value) continue;
         if (sameAnswer_(value, correct)) continue;
         if (wrongs.some(function (item) { return sameAnswer_(item, value); })) continue;
         wrongs.push(value);
       }
       return wrongs;
+    }
+
+    function gameLabel_(value) {
+      var text = String(value == null ? '' : value);
+      text = text.replace(/\s*\(\s*male\s*\)\s*/gi, ' ');
+      text = text.replace(/\s*\(\s*female\s*\)\s*/gi, ' ');
+      return text.replace(/\s+/g, ' ').trim();
     }
 
     function sameAnswer_(left, right) {
@@ -1887,7 +1896,7 @@
       var labels = [];
       list.forEach(function (item) {
         if (!item || item.direction !== direction) return;
-        var label = direction === 'en-de' ? item.english : item.german;
+        var label = gameLabel_(direction === 'en-de' ? item.english : item.german);
         var key = answerKey_(label);
         if (!key || seen[key]) return;
         seen[key] = true;
