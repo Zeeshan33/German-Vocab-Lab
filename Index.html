@@ -790,7 +790,7 @@
       });
       setMeta_(countLabel_(shown.length, rows.length, 'word'));
       clearList_();
-      updateAskLlm_(shown.length);
+      updateAskLlm_();
       if (!rows.length && !String(state.query || '').trim()) {
         setEmpty_('No words yet. Capture some German text.', false);
         return;
@@ -1307,11 +1307,24 @@
       document.getElementById('ask-llm').disabled = busy;
     }
 
-    function updateAskLlm_(shownCount) {
+    function updateAskLlm_() {
       var query = String(state.query || '').trim();
-      var show = parseRoute_().name === 'words' && !!query && !shownCount && !loading && !lookingUp;
+      var show = parseRoute_().name === 'words' && !!query && !hasSavedWord_(query) && !loading && !lookingUp;
       document.getElementById('ask-llm').hidden = !show;
       document.getElementById('search-wrap').classList.toggle('has-ask', show);
+    }
+
+    function hasSavedWord_(query) {
+      var needle = foldText_(query).trim();
+      if (!needle) return false;
+      var asked = foldText_(String(query || '').replace(/^(?:der|die|das)\s+/i, '')).trim();
+      var rows = state.words || [];
+      for (var i = 0; i < rows.length; i++) {
+        var german = foldText_(rows[i].german || '').trim();
+        var labeled = foldText_((rows[i].article ? rows[i].article + ' ' : '') + (rows[i].german || '')).trim();
+        if (german === needle || labeled === needle || german === asked) return true;
+      }
+      return false;
     }
 
     function hideAskLlm_() {
@@ -1319,9 +1332,11 @@
       document.getElementById('search-wrap').classList.remove('has-ask');
     }
 
-    function askLlm_() {
+    function askLlm_(attempt) {
+      attempt = attempt || 0;
       var query = String(document.getElementById('search').value || '').trim();
-      if (!query || lookingUp) return;
+      if (!query) return;
+      if (attempt === 0 && lookingUp) return;
       if (parseRoute_().name !== 'words') return;
       if (!serverReady_()) {
         setLookupStatus_('Open this page from the deployed web app, while you are signed in to Google.', true);
@@ -1330,23 +1345,71 @@
       lookingUp = true;
       hideAskLlm_();
       setBusy_(true);
-      setLookupStatus_('Looking up that word…', false);
+      setLookupStatus_(attempt ? 'Trying again…' : 'Looking up that word…', false);
       google.script.run
         .withSuccessHandler(function (result) {
           lookingUp = false;
           setBusy_(false);
-          invalidate_();
+          placeLookedUpWord_(result);
           var label = result && result.german ? result.german : query;
           setLookupStatus_(result && result.added ? 'Added ' + label + '.' : 'Already saved ' + label + '.', false);
-          if (parseRoute_().name === 'words') loadScreen_('words');
+          if (parseRoute_().name === 'words') renderRoute_(parseRoute_());
         })
         .withFailureHandler(function (err) {
+          if (attempt < 1) {
+            askLlm_(1);
+            return;
+          }
           lookingUp = false;
           setBusy_(false);
           setLookupStatus_(err && err.message ? err.message : 'Could not look up that word.', true);
-          if (parseRoute_().name === 'words') renderRoute_(parseRoute_());
+          refreshWords_();
         })
         .lookupWord(query);
+    }
+
+    function placeLookedUpWord_(result) {
+      if (!result || !result.german) return;
+      var words = (state.words || []).slice();
+      var key = String(result.german).trim().toLowerCase();
+      var next = {
+        german: result.german,
+        article: result.article || '',
+        english: result.english || '',
+        example: result.example || '',
+        total: result.total || 0,
+        uploads: result.uploads || 0,
+        seen: result.seen || []
+      };
+      var replaced = false;
+      for (var i = 0; i < words.length; i++) {
+        if (String(words[i].german || '').trim().toLowerCase() !== key) continue;
+        if (words[i].total) next.total = words[i].total;
+        if (words[i].uploads) next.uploads = words[i].uploads;
+        if (words[i].seen && words[i].seen.length) next.seen = words[i].seen;
+        words[i] = next;
+        replaced = true;
+        break;
+      }
+      if (!replaced) words.unshift(next);
+      cache.words = words;
+      state.words = words;
+      document.getElementById('search').value = result.german;
+      state.query = result.german;
+    }
+
+    function refreshWords_() {
+      if (!serverReady_()) return;
+      var id = ++requestId;
+      google.script.run
+        .withSuccessHandler(function (rows) {
+          if (id !== requestId) return;
+          cache.words = rows || [];
+          state.words = cache.words;
+          if (parseRoute_().name === 'words' && !lookingUp) renderRoute_(parseRoute_());
+        })
+        .withFailureHandler(function () {})
+        .listWords();
     }
 
     function setLookupStatus_(text, isError) {

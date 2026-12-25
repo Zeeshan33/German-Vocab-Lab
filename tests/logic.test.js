@@ -368,6 +368,16 @@ test('a lookup keeps the dictionary form, article, gloss, and example', () => {
   }));
   assert.strictEqual(parsed.word, 'Fahrrad');
   assert.strictEqual(parsed.gloss, 'bicycle');
+
+  const noisy = parseLookupResponse_(JSON.stringify({
+    candidates: [{
+      content: { parts: [{ text: 'Looking at the word.\n{"word":"Hund","gloss":"dog","article":"der","example":"Der Hund schläft."}' }] }
+    }]
+  }));
+  assert.strictEqual(noisy.word, 'Hund');
+  const fallback = lookupItem_({ word: '', gloss: 'bicycle', article: 'das', example: 'Das Fahrrad ist neu.' }, 'Fahrrad');
+  assert.strictEqual(fallback.german, 'Fahrrad');
+  assert.strictEqual(fallback.english, 'bicycle');
 });
 
 test('the page uses the same search folding and status sentence', () => {
@@ -389,6 +399,10 @@ test('the page uses the same search folding and status sentence', () => {
   assert.ok(html.includes('id="capture-password"'));
   assert.ok(html.includes("typed !== 'DE123'"));
   assert.ok(html.includes('.lookupWord(query)'));
+  assert.ok(html.includes('Trying again'));
+  assert.ok(html.includes('placeLookedUpWord_'));
+  assert.ok(html.includes('hasSavedWord_'));
+  assert.ok(html.includes('!hasSavedWord_(query)'));
 });
 
 if (!process.exitCode) console.log('all tests passed');

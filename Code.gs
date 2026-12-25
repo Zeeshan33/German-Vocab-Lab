@@ -120,9 +120,11 @@ function processImage(dataUrl, title, password) {
 function lookupWord(query) {
   var asked = cleanLookupQuery_(query);
   if (!asked) throw new Error('Type a word first.');
+  var saved = savedLookupForQuery_(getSpreadsheet_(), asked);
+  if (saved && saved.english) return saved;
   var parsed = callGeminiLookup_(asked);
-  var item = lookupItem_(parsed);
-  if (!item.german) throw new Error('Could not look up that word.');
+  var item = lookupItem_(parsed, asked);
+  if (!item.german || !item.english) throw new Error('Could not look up that word.');
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
@@ -304,24 +306,37 @@ function saveLookupWord_(ss, item) {
   var records = wordRecords_(wordGrid);
   var key = item.german.toLowerCase();
   var prior = null;
-  records.forEach(function (row) {
-    if (!prior && row.german && row.german.toLowerCase() === key) prior = row;
-  });
-  if (prior) {
-    if (!prior.english && item.english) putCell_(prior.line, wordGrid.headers, 'English', item.english);
-    if (!prior.article && item.article) putCell_(prior.line, wordGrid.headers, 'Article', item.article);
-    if (!prior.example && item.example) putCell_(prior.line, wordGrid.headers, 'Example', item.example);
-    if (!prior.english && item.english || !prior.article && item.article || !prior.example && item.example) {
-      writeWordBody_(wordsSheet, wordGrid.headers, records);
-      formatWordSheet_(wordsSheet);
+  var priorIndex = -1;
+  for (var i = 0; i < records.length; i++) {
+    if (records[i].german && records[i].german.toLowerCase() === key) {
+      prior = records[i];
+      priorIndex = i;
+      break;
     }
-    return {
-      added: false,
-      german: prior.german,
-      article: prior.article || item.article,
-      english: prior.english || item.english,
-      example: prior.example || item.example
-    };
+  }
+  if (prior) {
+    var changed = false;
+    if (!prior.english && item.english) {
+      putCell_(prior.line, wordGrid.headers, 'English', item.english);
+      prior.english = item.english;
+      changed = true;
+    }
+    if (!prior.article && item.article) {
+      putCell_(prior.line, wordGrid.headers, 'Article', item.article);
+      prior.article = item.article;
+      changed = true;
+    }
+    if (!prior.example && item.example) {
+      putCell_(prior.line, wordGrid.headers, 'Example', item.example);
+      prior.example = item.example;
+      changed = true;
+    }
+    if (changed) {
+      wordsSheet.getRange(priorIndex + 2, 1, 1, wordGrid.headers.length)
+        .setValues([padLine_(prior.line, wordGrid.headers.length)]);
+      flushSheet_();
+    }
+    return lookupResult_(prior, false);
   }
 
   var now = new Date();
@@ -336,26 +351,50 @@ function saveLookupWord_(ss, item) {
   putCell_(line, wordGrid.headers, 'Source', 'lookup');
   putCell_(line, wordGrid.headers, EXACT_HEADER, 0);
   putCell_(line, wordGrid.headers, PHOTO_HEADER, 0);
-  records.push({
+  var start = Math.max(wordsSheet.getLastRow(), 1) + 1;
+  wordsSheet.getRange(start, 1, 1, wordGrid.headers.length).setValues([padLine_(line, wordGrid.headers.length)]);
+  flushSheet_();
+  return lookupResult_({
     german: item.german,
     english: item.english,
     article: item.article,
     example: item.example,
     source: 'lookup',
     exact: 0,
-    times: 0,
-    line: line,
-    isNew: true
-  });
-  writeWordBody_(wordsSheet, wordGrid.headers, records);
-  formatWordSheet_(wordsSheet);
+    times: 0
+  }, true);
+}
+
+function savedLookupForQuery_(ss, asked) {
+  var split = splitLeadingArticle_(asked);
+  var lemma = cleanLemma_(split.word);
+  if (!lemma) return null;
+  var key = lemma.toLowerCase();
+  var records = wordRecords_(readGrid_(getWordsSheet_(ss)));
+  for (var i = 0; i < records.length; i++) {
+    if (records[i].german && records[i].german.toLowerCase() === key) {
+      return lookupResult_(records[i], false);
+    }
+  }
+  return null;
+}
+
+function lookupResult_(record, added) {
+  var lookedUp = lookupWord_(record);
   return {
-    added: true,
-    german: item.german,
-    article: item.article,
-    english: item.english,
-    example: item.example
+    added: !!added,
+    german: record.german || '',
+    article: record.article || '',
+    english: record.english || '',
+    example: record.example || '',
+    total: lookedUp ? countNumber_(record.times) : storedCount_(record.times),
+    uploads: lookedUp ? countNumber_(record.exact) : storedCount_(record.exact),
+    seen: []
   };
+}
+
+function flushSheet_() {
+  if (typeof SpreadsheetApp !== 'undefined' && SpreadsheetApp.flush) SpreadsheetApp.flush();
 }
 
 function getSpreadsheet_() {
@@ -615,8 +654,16 @@ function callGemini_(blob) {
 }
 
 function callGeminiLookup_(query) {
-  var raw = callGeminiRaw_([{ text: lookupPrompt_(query) }], LOOKUP_SCHEMA);
-  return parseLookupResponse_(raw);
+  var lastError = null;
+  for (var attempt = 0; attempt < 2; attempt++) {
+    try {
+      var raw = callGeminiRaw_([{ text: lookupPrompt_(query) }], LOOKUP_SCHEMA);
+      return parseLookupResponse_(raw);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError || new Error('Could not look up that word.');
 }
 
 function callGeminiRaw_(parts, schema) {
@@ -1119,10 +1166,15 @@ function lookupPrompt_(query) {
   ].join('\n');
 }
 
-function lookupItem_(parsed) {
+function lookupItem_(parsed, asked) {
   var split = splitLeadingArticle_(parsed && (parsed.word || parsed.german) || '');
   var german = cleanLemma_(split.word);
   var article = cleanArticle_(parsed && parsed.article) || split.article;
+  if (!german && asked) {
+    var askedSplit = splitLeadingArticle_(asked);
+    german = cleanLemma_(askedSplit.word);
+    if (!article) article = askedSplit.article;
+  }
   if (article && german) german = articleCapital_(german);
   return {
     german: german,
@@ -1222,10 +1274,31 @@ function parseGeminiJson_(raw, blockedPrefix, emptyMessage, shapeMessage) {
   }
 
   try {
-    return JSON.parse(stripFences_(text));
+    return JSON.parse(extractJsonPayload_(text));
   } catch (e) {
     throw new Error(shapeMessage);
   }
+}
+
+function extractJsonPayload_(text) {
+  var stripped = stripFences_(text);
+  try {
+    JSON.parse(stripped);
+    return stripped;
+  } catch (ignore) {}
+  for (var i = 0; i < stripped.length; i++) {
+    var ch = stripped.charAt(i);
+    if (ch !== '{' && ch !== '[') continue;
+    var slice = stripped.slice(i);
+    var end = ch === '{' ? slice.lastIndexOf('}') : slice.lastIndexOf(']');
+    if (end < 0) continue;
+    var candidate = slice.slice(0, end + 1);
+    try {
+      JSON.parse(candidate);
+      return candidate;
+    } catch (ignore2) {}
+  }
+  return stripped;
 }
 
 function geminiText_(data) {

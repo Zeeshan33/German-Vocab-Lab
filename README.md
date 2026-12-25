@@ -106,7 +106,7 @@ Those two numbers are written from the Occurrences tab. They are not formulas.
 
 The page has three screens: **All words**, **Uploads**, and **Capture**. All words is the first tab and the screen that opens by default. Capture is last. Opening Capture asks for the password `DE123`. Capture then asks for a title and has no search box. Search on Uploads and All words matches the title, German (with or without the article), English, example sentences, and photo descriptions. `ä` matches `ae` and `a`, and the same for `ö` / `oe` / `o`, `ü` / `ue` / `u`, and `ß` / `ss`.
 
-On All words only, if a search finds no match, the search field shows **Ask LLM**. That sends the typed word to Gemini, saves the German dictionary form, English meaning, article, and example sentence on the Words sheet, and lists it under All words. A looked-up word starts with no photo counts. The Uploads screen does not have this button.
+On All words only, if the typed word is not itself a saved German word, the search field shows **Ask LLM**. A longer word or an example sentence can still match the search; the button stays available until that exact word is saved. Ask LLM sends the typed word to Gemini, appends one Words row with the German dictionary form, English meaning, article, and example sentence, and shows that word immediately. If the same word is already saved, the page uses the saved row and does not ask Gemini again. A looked-up word starts with no photo counts. The Uploads screen does not have this button.
 
 ## Older photos
 
