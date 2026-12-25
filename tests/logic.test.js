@@ -27,6 +27,11 @@ const {
   wordRecords_,
   cleanTitle_,
   uploadPick_,
+  gameHistoryPick_,
+  gameMissesForPlayer_,
+  cleanPlayerName_,
+  cleanGameMiss_,
+  GAME_HEADERS,
   fileIdFromPhoto_,
   photoFileName_,
   requireCapturePassword_,
@@ -414,6 +419,11 @@ test('the page uses the same search folding and status sentence', () => {
   assert.ok(html.includes('German → English'));
   assert.ok(html.includes('English → German'));
   assert.ok(html.includes('function makeGameQuestion_'));
+  assert.ok(html.includes('.saveGamePlayer(name)'));
+  assert.ok(html.includes('.saveGameMiss(user, item)'));
+  assert.ok(html.includes('.listGameMisses(currentUser_())'));
+  assert.ok(!html.includes('localStorage'));
+  assert.ok(!html.includes('german-word-tracker-misses'));
   assert.ok(html.includes("return { name: 'de-en' }"));
   assert.ok(html.includes("return { name: 'en-de' }"));
   assert.ok(html.includes("return { name: 'words' }"));
@@ -471,6 +481,27 @@ test('quiz questions use sheet answers and skip incomplete rows', () => {
     { german: 'Hausboot', english: 'house' },
     { german: 'laufen', english: 'to run' }
   ], 'de-en'), null);
+});
+
+test('game history rows keep player names and wrong answers apart', () => {
+  assert.strictEqual(JSON.stringify(GAME_HEADERS), JSON.stringify(['Date', 'Time', 'Player', 'Direction', 'German', 'English', 'Chosen']));
+  assert.strictEqual(cleanPlayerName_('  Ada   Lovelace  '), 'Ada Lovelace');
+  assert.strictEqual(cleanPlayerName_(''), '');
+  assert.strictEqual(gameHistoryPick_({ player: 'Ada', direction: 'de-en', german: 'wichtig' }, 'player'), 'Ada');
+  assert.strictEqual(gameHistoryPick_({ chosen: 'house' }, 'chosen'), 'house');
+  assert.strictEqual(cleanGameMiss_({ direction: 'de-en', german: 'wichtig', english: 'important', chosen: 'house' }).german, 'wichtig');
+  assert.strictEqual(cleanGameMiss_({ direction: 'quiz', german: 'wichtig', english: 'important' }), null);
+
+  const rows = [
+    { player: 'Ada', direction: '', german: '', english: '', chosen: '' },
+    { player: 'Ada', direction: 'de-en', german: 'wichtig', english: 'important', chosen: 'house' },
+    { player: 'Bob', direction: 'en-de', german: 'Haus', english: 'house', chosen: 'laufen' }
+  ];
+  assert.strictEqual(JSON.stringify(gameMissesForPlayer_(rows, 'ada')), JSON.stringify([
+    { german: 'wichtig', english: 'important', direction: 'de-en', chosen: 'house' }
+  ]));
+  assert.strictEqual(gameMissesForPlayer_(rows, 'Bob').length, 1);
+  assert.strictEqual(gameMissesForPlayer_(rows, 'Ada')[0].chosen, 'house');
 });
 
 if (!process.exitCode) console.log('all tests passed');

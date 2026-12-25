@@ -98,6 +98,12 @@ Those two numbers are written from the Occurrences tab. They are not formulas.
 
 `Upload ID` stays on the sheet so each photo stays linked to its words. The page shows **Title** instead.
 
+**Game History** is created the first time someone saves a player name or a wrong answer:
+
+`Date` · `Time` · `Player` · `Direction` · `German` · `English` · `Chosen`
+
+A name-only row is stored when a player is saved. Each wrong answer adds another row for that player. `Direction` is `de-en` or `en-de`. The games do not change the Words tab.
+
 **Occurrences** links a photo to each word in it:
 
 `Upload ID` · `German` · `Count`
@@ -106,7 +112,7 @@ Those two numbers are written from the Occurrences tab. They are not formulas.
 
 The page has five screens: **All words**, **Uploads**, **Capture**, **German → English**, and **English → German**. All words is the first tab and the screen that opens by default. Capture is last on the first row of tabs. Opening Capture asks for the password `DE123`. Capture then asks for a title and has no search box. Search on Uploads and All words matches the title, German (with or without the article), English, example sentences, and photo descriptions. `ä` matches `ae` and `a`, and the same for `ö` / `oe` / `o`, `ü` / `ue` / `u`, and `ß` / `ss`.
 
-**German → English** shows a saved German word and three English meanings from the sheet. **English → German** does the reverse. Both games reuse the words already loaded for All words, skip a row with an empty German or English cell, and need at least three rows with different answers. After a choice, the page marks the result, shows the example sentence, and keeps a session score. The first game visit asks for a name and stores that player's wrong answers in the browser. The games do not change Words rows or the two count columns.
+**German → English** shows a saved German word and three English meanings from the sheet. **English → German** does the reverse. Both games reuse the words already loaded for All words, skip a row with an empty German or English cell, and need at least three rows with different answers. After a choice, the page marks the result, shows the example sentence, and keeps a session score. The first game visit asks for a name and stores that player, plus later wrong answers, on the **Game History** tab. The games do not change Words rows or the two count columns.
 
 On All words only, if the typed word is not itself a saved German word, the search field shows **Ask LLM**. A longer word or an example sentence can still match the search; the button stays available until that exact word is saved. Ask LLM sends the typed word to Gemini, appends one Words row with the German dictionary form, English meaning, article, and example sentence, and shows that word immediately. If the same word is already saved, the page uses the saved row and does not ask Gemini again. A looked-up word starts with no photo counts. The Uploads screen does not have this button.
 

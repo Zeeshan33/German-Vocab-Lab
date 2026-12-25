@@ -582,7 +582,7 @@
   <div id="who" class="viewer" hidden>
     <form id="who-form" class="viewer-card" action="#">
       <p class="lemma">Your name</p>
-      <p class="lede">Wrong answers are saved under this name on this device.</p>
+      <p class="lede">Wrong answers are saved under this name in the spreadsheet.</p>
       <label class="field-label" for="player-name">Name</label>
       <input id="player-name" class="title-field" type="text" maxlength="40" autocomplete="nickname" enterkeyhint="done">
       <p id="who-status" class="status" role="status" hidden></p>
@@ -608,15 +608,14 @@
     var MAX_EDGE = 1600;
     var JPEG_QUALITY = 0.7;
     var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    var cache = { uploads: null, words: null };
+    var cache = { uploads: null, words: null, gameMisses: null };
     var state = { query: '', uploads: [], words: [] };
     var requestId = 0;
     var loading = false;
     var captureUnlocked = false;
     var capturePassword = '';
     var lookingUp = false;
-    var USER_KEY = 'german-word-tracker-user';
-    var MISS_KEY = 'german-word-tracker-misses';
+    var gamePlayer = '';
     var game = {
       direction: '',
       question: null,
@@ -807,7 +806,7 @@
             return;
           }
           if (parseRoute_().name === 'de-en' || parseRoute_().name === 'en-de') {
-            renderGame_(parseRoute_().name);
+            loadGame_(parseRoute_().name);
             return;
           }
           renderRoute_(parseRoute_());
@@ -1542,21 +1541,7 @@
     }
 
     function currentUser_() {
-      return String(readStore_(USER_KEY) || '').replace(/\s+/g, ' ').trim();
-    }
-
-    function readStore_(key) {
-      try {
-        return window.localStorage ? localStorage.getItem(key) : '';
-      } catch (e) {
-        return '';
-      }
-    }
-
-    function writeStore_(key, value) {
-      try {
-        if (window.localStorage) localStorage.setItem(key, value);
-      } catch (e) {}
+      return String(gamePlayer || '').replace(/\s+/g, ' ').trim();
     }
 
     function openWho_() {
@@ -1586,10 +1571,23 @@
         document.getElementById('player-name').focus();
         return;
       }
-      writeStore_(USER_KEY, name);
-      closeWho_();
-      var route = parseRoute_();
-      if (route.name === 'de-en' || route.name === 'en-de') show_();
+      if (!serverReady_()) {
+        setWhoStatus_('Open this page from the deployed web app, while you are signed in to Google.', true);
+        return;
+      }
+      setWhoStatus_('Saving…', false);
+      google.script.run
+        .withSuccessHandler(function (result) {
+          gamePlayer = result && result.player ? result.player : name;
+          cache.gameMisses = result && result.misses ? result.misses : [];
+          closeWho_();
+          var route = parseRoute_();
+          if (route.name === 'de-en' || route.name === 'en-de') show_();
+        })
+        .withFailureHandler(function (err) {
+          setWhoStatus_(err && err.message ? err.message : 'Could not save that name.', true);
+        })
+        .saveGamePlayer(name);
     }
 
     function setWhoStatus_(text, isError) {
@@ -1602,14 +1600,15 @@
     function loadGame_(direction) {
       if (game.direction !== direction) resetGameSession_();
       game.direction = direction;
-      if (cache.words) {
-        state.words = cache.words;
+      if (!serverReady_()) {
+        state.words = cache.words || [];
+        cache.gameMisses = cache.gameMisses || [];
         loading = false;
         renderGame_(direction);
         return;
       }
-      if (!serverReady_()) {
-        state.words = [];
+      if (cache.words && cache.gameMisses) {
+        state.words = cache.words;
         loading = false;
         renderGame_(direction);
         return;
@@ -1619,12 +1618,33 @@
       setMeta_('Loading…');
       clearGame_();
       var id = ++requestId;
+      if (!cache.words) {
+        google.script.run
+          .withSuccessHandler(function (rows) {
+            if (id !== requestId) return;
+            cache.words = rows || [];
+            state.words = cache.words;
+            loadGameMisses_(direction, id);
+          })
+          .withFailureHandler(function (err) {
+            if (id !== requestId) return;
+            loading = false;
+            setMeta_('');
+            setGameEmpty_(err && err.message ? err.message : 'Could not load the sheet.', true);
+          })
+          .listWords();
+        return;
+      }
+      state.words = cache.words;
+      loadGameMisses_(direction, id);
+    }
+
+    function loadGameMisses_(direction, id) {
       google.script.run
-        .withSuccessHandler(function (rows) {
+        .withSuccessHandler(function (misses) {
           if (id !== requestId) return;
           loading = false;
-          cache.words = rows || [];
-          state.words = cache.words;
+          cache.gameMisses = misses || [];
           if (parseRoute_().name === 'de-en' || parseRoute_().name === 'en-de') {
             renderGame_(parseRoute_().name);
           }
@@ -1635,7 +1655,7 @@
           setMeta_('');
           setGameEmpty_(err && err.message ? err.message : 'Could not load the sheet.', true);
         })
-        .listWords();
+        .listGameMisses(currentUser_());
     }
 
     function renderGame_(direction) {
@@ -1841,32 +1861,28 @@
     function recordMiss_(question, direction, chosen) {
       var user = currentUser_();
       if (!user || !question) return;
-      var all = readMisses_();
-      var list = all[user] || [];
-      list.push({
+      var item = {
         german: question.row && question.row.german || '',
         english: question.row && question.row.english || '',
         direction: direction,
-        chosen: chosen || '',
-        at: new Date().toISOString()
-      });
-      all[user] = list;
-      writeStore_(MISS_KEY, JSON.stringify(all));
-    }
-
-    function readMisses_() {
-      try {
-        var parsed = JSON.parse(readStore_(MISS_KEY) || '{}');
-        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-      } catch (e) {
-        return {};
-      }
+        chosen: chosen || ''
+      };
+      cache.gameMisses = (cache.gameMisses || []).concat([item]);
+      if (!serverReady_()) return;
+      google.script.run
+        .withSuccessHandler(function (misses) {
+          cache.gameMisses = misses || cache.gameMisses;
+          if (parseRoute_().name === 'de-en' || parseRoute_().name === 'en-de') showMisses_(game.direction);
+        })
+        .withFailureHandler(function (err) {
+          setGameEmpty_(err && err.message ? err.message : 'Could not save that wrong answer.', true);
+        })
+        .saveGameMiss(user, item);
     }
 
     function showMisses_(direction) {
       var el = document.getElementById('game-misses');
-      var user = currentUser_();
-      var list = user ? (readMisses_()[user] || []) : [];
+      var list = cache.gameMisses || [];
       var seen = {};
       var labels = [];
       list.forEach(function (item) {

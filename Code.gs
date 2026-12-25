@@ -21,6 +21,8 @@ var PHOTO_HEADER = 'Words count increase in photo';
 var HEADERS = ['Date', 'Time', 'German', 'English', 'Article', 'Example', 'Source', EXACT_HEADER, PHOTO_HEADER];
 var UPLOAD_HEADERS = ['Upload ID', 'Date', 'Time', 'Description', 'Words found', 'Words added', 'Title', 'Photo'];
 var OCCURRENCE_HEADERS = ['Upload ID', 'German', 'Count'];
+var GAME_SHEET = 'Game History';
+var GAME_HEADERS = ['Date', 'Time', 'Player', 'Direction', 'German', 'English', 'Chosen'];
 
 var EXTRACTION_PROMPT = [
   'Extract German vocabulary from this photo. The photo may show a page, a sign, a menu, handwriting, or a screen.',
@@ -85,6 +87,74 @@ function listUploads() {
 
 function listWords() {
   return loadViews_().words;
+}
+
+function saveGamePlayer(name) {
+  var player = cleanPlayerName_(name);
+  if (!player) throw new Error('Add a name first.');
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var sheet = getGameSheet_();
+    var rows = readGameHistory_(sheet);
+    if (!playerKnown_(rows, player)) {
+      appendGameRow_(sheet, {
+        date: gameDate_(),
+        time: gameTime_(),
+        player: player,
+        direction: '',
+        german: '',
+        english: '',
+        chosen: ''
+      });
+      rows = readGameHistory_(sheet);
+    }
+    return { player: savedPlayerName_(rows, player), misses: gameMissesForPlayer_(rows, player) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function listGameMisses(player) {
+  var name = cleanPlayerName_(player);
+  if (!name) throw new Error('Add a name first.');
+  return gameMissesForPlayer_(readGameHistory_(getGameSheet_()), name);
+}
+
+function saveGameMiss(player, miss) {
+  var name = cleanPlayerName_(player);
+  if (!name) throw new Error('Add a name first.');
+  var item = cleanGameMiss_(miss);
+  if (!item) throw new Error('Could not save that wrong answer.');
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var sheet = getGameSheet_();
+    var rows = readGameHistory_(sheet);
+    if (!playerKnown_(rows, name)) {
+      appendGameRow_(sheet, {
+        date: gameDate_(),
+        time: gameTime_(),
+        player: name,
+        direction: '',
+        german: '',
+        english: '',
+        chosen: ''
+      });
+    }
+    appendGameRow_(sheet, {
+      date: gameDate_(),
+      time: gameTime_(),
+      player: savedPlayerName_(rows, name) || name,
+      direction: item.direction,
+      german: item.german,
+      english: item.english,
+      chosen: item.chosen
+    });
+    return gameMissesForPlayer_(readGameHistory_(sheet), name);
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function processImage(dataUrl, title, password) {
@@ -596,6 +666,110 @@ function occurrencePick_(obj, key) {
   if (key === 'german') return obj.german;
   if (key === 'count') return obj.count;
   return '';
+}
+
+function getGameSheet_() {
+  var sheet = ensureSheet_(getSpreadsheet_(), GAME_SHEET, GAME_HEADERS);
+  formatGameSheet_(sheet);
+  return sheet;
+}
+
+function appendGameRow_(sheet, row) {
+  appendObjects_(sheet, [row], gameHistoryPick_);
+  formatGameSheet_(sheet);
+}
+
+function readGameHistory_(sheet) {
+  var grid = readGrid_(sheet);
+  var rows = [];
+  grid.lines.forEach(function (line) {
+    var player = String(cell_(line, grid.headers, 'Player') || '').trim();
+    if (!player) return;
+    rows.push({
+      date: formatDateCell_(cell_(line, grid.headers, 'Date')),
+      time: formatTimeCell_(cell_(line, grid.headers, 'Time')),
+      player: player,
+      direction: String(cell_(line, grid.headers, 'Direction') || '').trim(),
+      german: String(cell_(line, grid.headers, 'German') || '').trim(),
+      english: String(cell_(line, grid.headers, 'English') || '').trim(),
+      chosen: String(cell_(line, grid.headers, 'Chosen') || '').trim()
+    });
+  });
+  return rows;
+}
+
+function gameHistoryPick_(obj, key) {
+  if (key === 'date') return obj.date || '';
+  if (key === 'time') return obj.time || '';
+  if (key === 'player') return obj.player || '';
+  if (key === 'direction') return obj.direction || '';
+  if (key === 'german') return obj.german || '';
+  if (key === 'english') return obj.english || '';
+  if (key === 'chosen') return obj.chosen || '';
+  return '';
+}
+
+function formatGameSheet_(sheet) {
+  formatColumns_(sheet, [
+    ['Date', '@'],
+    ['Time', '@']
+  ]);
+}
+
+function playerKnown_(rows, player) {
+  return !!savedPlayerName_(rows, player);
+}
+
+function savedPlayerName_(rows, player) {
+  var want = String(player || '').trim().toLowerCase();
+  if (!want) return '';
+  for (var i = 0; i < (rows || []).length; i++) {
+    if (String(rows[i].player || '').trim().toLowerCase() === want) return rows[i].player;
+  }
+  return '';
+}
+
+function gameMissesForPlayer_(rows, player) {
+  var want = String(player || '').trim().toLowerCase();
+  return (rows || []).filter(function (row) {
+    return String(row.player || '').trim().toLowerCase() === want && row.german && row.english && row.direction;
+  }).map(function (row) {
+    return {
+      german: row.german,
+      english: row.english,
+      direction: row.direction,
+      chosen: row.chosen || ''
+    };
+  });
+}
+
+function cleanPlayerName_(raw) {
+  var text = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  return clip_(text, 40);
+}
+
+function cleanGameMiss_(miss) {
+  if (!miss || typeof miss !== 'object') return null;
+  var direction = String(miss.direction || '').trim();
+  var german = String(miss.german || '').trim();
+  var english = String(miss.english || '').trim();
+  if (direction !== 'de-en' && direction !== 'en-de') return null;
+  if (!german || !english) return null;
+  return {
+    direction: direction,
+    german: clip_(german, 60),
+    english: clip_(english, 200),
+    chosen: clip_(miss.chosen || '', 200)
+  };
+}
+
+function gameDate_() {
+  return Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd');
+}
+
+function gameTime_() {
+  return Utilities.formatDate(new Date(), tz_(), 'HH:mm:ss');
 }
 
 function formatWordSheet_(sheet) {
