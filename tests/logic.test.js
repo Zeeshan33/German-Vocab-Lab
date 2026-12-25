@@ -409,6 +409,13 @@ test('the page uses the same search folding and status sentence', () => {
   assert.ok(!html.includes('innerHTML'));
   assert.ok(html.indexOf('id="tab-words"') < html.indexOf('id="tab-uploads"'));
   assert.ok(html.indexOf('id="tab-uploads"') < html.indexOf('id="tab-capture"'));
+  assert.ok(html.includes('id="tab-de-en"'));
+  assert.ok(html.includes('id="tab-en-de"'));
+  assert.ok(html.includes('German → English'));
+  assert.ok(html.includes('English → German'));
+  assert.ok(html.includes('function makeGameQuestion_'));
+  assert.ok(html.includes("return { name: 'de-en' }"));
+  assert.ok(html.includes("return { name: 'en-de' }"));
   assert.ok(html.includes("return { name: 'words' }"));
   assert.ok(html.includes('id="ask-llm"'));
   assert.ok(html.includes('Ask LLM'));
@@ -419,6 +426,51 @@ test('the page uses the same search folding and status sentence', () => {
   assert.ok(html.includes('placeLookedUpWord_'));
   assert.ok(html.includes('hasSavedWord_'));
   assert.ok(html.includes('!hasSavedWord_(query)'));
+});
+
+test('quiz questions use sheet answers and skip incomplete rows', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'Index.html'), 'utf8');
+  const start = html.indexOf('function makeGameQuestion_');
+  const end = html.indexOf('function gameNeedMessage_');
+  assert.ok(start > 0 && end > start);
+  const gameContext = { Math, String, Array };
+  vm.createContext(gameContext);
+  vm.runInContext(html.slice(start, end), gameContext);
+
+  const rows = [
+    { german: 'wichtig', english: 'important', article: 'Das', example: 'Das ist ein wichtiges Wort' },
+    { german: 'Haus', english: 'house', article: 'das', example: 'Das Haus ist alt.' },
+    { german: 'laufen', english: 'to run', article: '', example: 'Ich laufe.' },
+    { german: 'leer', english: '', article: '', example: '' },
+    { german: '', english: 'empty', article: '', example: '' },
+    { german: 'Haus', english: 'House', article: 'das', example: 'Ein Haus.' }
+  ];
+
+  for (let i = 0; i < 20; i++) {
+    const deEn = gameContext.makeGameQuestion_(rows, 'de-en');
+    assert.ok(deEn);
+    assert.ok(['wichtig', 'Haus', 'laufen'].includes(deEn.prompt));
+    assert.strictEqual(deEn.options.length, 3);
+    assert.strictEqual(deEn.options.filter((option) => gameContext.sameAnswer_(option, deEn.correct)).length, 1);
+    const keys = deEn.options.map((option) => gameContext.answerKey_(option));
+    assert.strictEqual(new Set(keys).size, 3);
+    assert.ok(!deEn.prompt.includes('Das '));
+
+    const enDe = gameContext.makeGameQuestion_(rows, 'en-de');
+    assert.ok(enDe);
+    assert.ok(['important', 'house', 'House', 'to run'].includes(enDe.prompt));
+    assert.strictEqual(enDe.options.length, 3);
+    assert.strictEqual(enDe.options.filter((option) => gameContext.sameAnswer_(option, enDe.correct)).length, 1);
+    const germanKeys = enDe.options.map((option) => gameContext.answerKey_(option));
+    assert.strictEqual(new Set(germanKeys).size, 3);
+  }
+
+  assert.strictEqual(gameContext.makeGameQuestion_(rows.slice(0, 2), 'de-en'), null);
+  assert.strictEqual(gameContext.makeGameQuestion_([
+    { german: 'Haus', english: 'house' },
+    { german: 'Hausboot', english: 'house' },
+    { german: 'laufen', english: 'to run' }
+  ], 'de-en'), null);
 });
 
 if (!process.exitCode) console.log('all tests passed');

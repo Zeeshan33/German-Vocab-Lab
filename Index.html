@@ -55,7 +55,7 @@
     main {
       width: min(100%, 38rem);
       margin: 0 auto;
-      padding: calc(20px + env(safe-area-inset-top)) 18px calc(92px + env(safe-area-inset-bottom));
+      padding: calc(20px + env(safe-area-inset-top)) 18px calc(180px + env(safe-area-inset-bottom));
     }
 
     .kicker {
@@ -212,6 +212,9 @@
       white-space: nowrap;
     }
 
+    .shoot[hidden],
+    .ghost[hidden] { display: none; }
+
     .shoot:focus-within,
     .ghost:focus-within,
     .back:focus-visible,
@@ -259,6 +262,32 @@
       color: inherit;
       text-align: left;
     }
+
+    .card.is-correct {
+      border-color: var(--accent);
+      box-shadow: inset 0 0 0 1px var(--accent);
+    }
+
+    .card.is-wrong {
+      border-color: var(--danger);
+      box-shadow: inset 0 0 0 1px var(--danger);
+    }
+
+    .card:disabled {
+      cursor: default;
+    }
+
+    .game-prompt {
+      margin: 18px 0 0;
+    }
+
+    .game-misses {
+      margin: 16px 0 0;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+
+    .game-misses[hidden] { display: none; }
 
     .word-top,
     .lemma {
@@ -454,6 +483,11 @@
       gap: 6px;
     }
 
+    .tabs nav + nav {
+      margin-top: 6px;
+      grid-template-columns: repeat(2, 1fr);
+    }
+
     .tabs a {
       display: flex;
       align-items: center;
@@ -505,6 +539,18 @@
       <p id="empty" class="empty" hidden></p>
       <div id="list" class="list"></div>
     </section>
+
+    <section id="screen-game" hidden>
+      <p id="game-empty" class="empty" hidden></p>
+      <p id="game-prompt" class="lemma game-prompt" hidden></p>
+      <div id="game-options" class="actions"></div>
+      <p id="game-feedback" class="status" role="status" hidden></p>
+      <p id="game-example" class="example" hidden></p>
+      <div class="actions">
+        <button type="button" id="game-next" class="shoot" hidden>Next</button>
+      </div>
+      <p id="game-misses" class="game-misses" hidden></p>
+    </section>
   </main>
 
   <div class="tabs">
@@ -512,6 +558,10 @@
       <a id="tab-words" href="#words">All words</a>
       <a id="tab-uploads" href="#uploads">Uploads</a>
       <a id="tab-capture" href="#capture">Capture</a>
+    </nav>
+    <nav aria-label="Games">
+      <a id="tab-de-en" href="#de-en">German → English</a>
+      <a id="tab-en-de" href="#en-de">English → German</a>
     </nav>
   </div>
 
@@ -525,6 +575,20 @@
       <div class="actions">
         <button type="submit" class="shoot">Unlock</button>
         <button type="button" id="lock-cancel" class="back">Cancel</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="who" class="viewer" hidden>
+    <form id="who-form" class="viewer-card" action="#">
+      <p class="lemma">Your name</p>
+      <p class="lede">Wrong answers are saved under this name on this device.</p>
+      <label class="field-label" for="player-name">Name</label>
+      <input id="player-name" class="title-field" type="text" maxlength="40" autocomplete="nickname" enterkeyhint="done">
+      <p id="who-status" class="status" role="status" hidden></p>
+      <div class="actions">
+        <button type="submit" class="shoot">Save</button>
+        <button type="button" id="who-cancel" class="back">Cancel</button>
       </div>
     </form>
   </div>
@@ -551,6 +615,15 @@
     var captureUnlocked = false;
     var capturePassword = '';
     var lookingUp = false;
+    var USER_KEY = 'german-word-tracker-user';
+    var MISS_KEY = 'german-word-tracker-misses';
+    var game = {
+      direction: '',
+      question: null,
+      answered: false,
+      correct: 0,
+      total: 0
+    };
 
     document.getElementById('file-camera').addEventListener('change', onFile);
     document.getElementById('file-library').addEventListener('change', onFile);
@@ -563,6 +636,9 @@
     });
     document.getElementById('lock-form').addEventListener('submit', unlockCapture_);
     document.getElementById('lock-cancel').addEventListener('click', cancelLock_);
+    document.getElementById('who-form').addEventListener('submit', savePlayerName_);
+    document.getElementById('who-cancel').addEventListener('click', cancelWho_);
+    document.getElementById('game-next').addEventListener('click', nextGameQuestion_);
     document.getElementById('viewer-close').addEventListener('click', closeViewer_);
     document.getElementById('viewer').addEventListener('click', function (event) {
       if (event.target.id === 'viewer') closeViewer_();
@@ -571,6 +647,7 @@
       if (event.key !== 'Escape') return;
       if (!document.getElementById('viewer').hidden) closeViewer_();
       else if (!document.getElementById('lock').hidden) cancelLock_();
+      else if (!document.getElementById('who').hidden) cancelWho_();
     });
     window.addEventListener('hashchange', show_);
     show_();
@@ -581,7 +658,32 @@
       highlightTabs_(route);
       var capture = document.getElementById('screen-capture');
       var list = document.getElementById('screen-list');
+      var gameScreen = document.getElementById('screen-game');
       var searchWrap = document.getElementById('search-wrap');
+      if (route.name === 'de-en' || route.name === 'en-de') {
+        closeLock_();
+        loading = false;
+        lookingUp = false;
+        searchWrap.hidden = true;
+        hideAskLlm_();
+        setLookupStatus_('', false);
+        capture.hidden = true;
+        list.hidden = true;
+        gameScreen.hidden = false;
+        if (!currentUser_()) {
+          openWho_();
+          setHeading_(gameTitle_(route.name), 'Enter your name to keep your own wrong-answer history.');
+          setMeta_('');
+          clearGame_();
+          return;
+        }
+        closeWho_();
+        loadGame_(route.name);
+        return;
+      }
+      closeWho_();
+      gameScreen.hidden = true;
+      if (route.name !== game.direction) resetGameSession_();
       if (route.name === 'capture') {
         if (!captureUnlocked) {
           openLock_();
@@ -620,7 +722,7 @@
       state.query = document.getElementById('search').value || '';
       setLookupStatus_('', false);
       var route = parseRoute_();
-      if (route.name === 'capture' || loading) return;
+      if (route.name === 'capture' || route.name === 'de-en' || route.name === 'en-de' || loading) return;
       renderRoute_(route);
     }
 
@@ -704,11 +806,20 @@
             if (!captureUnlocked) renderWords_();
             return;
           }
+          if (parseRoute_().name === 'de-en' || parseRoute_().name === 'en-de') {
+            renderGame_(parseRoute_().name);
+            return;
+          }
           renderRoute_(parseRoute_());
         })
         .withFailureHandler(function (err) {
           if (id !== requestId) return;
           loading = false;
+          if (parseRoute_().name === 'de-en' || parseRoute_().name === 'en-de') {
+            setMeta_('');
+            setGameEmpty_(err && err.message ? err.message : 'Could not load the sheet.', true);
+            return;
+          }
           clearList_();
           setMeta_('');
           setEmpty_(err && err.message ? err.message : 'Could not load the sheet.', true);
@@ -1104,6 +1215,8 @@
       if (name === 'uploads') return { name: 'uploads' };
       if (name === 'upload') return { name: 'upload', id: rest };
       if (name === 'word') return { name: 'word', german: rest };
+      if (name === 'de-en') return { name: 'de-en' };
+      if (name === 'en-de') return { name: 'en-de' };
       return { name: 'words' };
     }
 
@@ -1111,7 +1224,7 @@
       var name = route.name;
       if (name === 'upload') name = 'uploads';
       if (name === 'word') name = 'words';
-      ['capture', 'uploads', 'words'].forEach(function (tab) {
+      ['capture', 'uploads', 'words', 'de-en', 'en-de'].forEach(function (tab) {
         document.getElementById('tab-' + tab).classList.toggle('is-on', tab === name);
       });
     }
@@ -1422,6 +1535,355 @@
     function wordCounts_(word) {
       if (!word.total && !word.uploads) return 'Looked up';
       return word.total + ' total · ' + word.uploads + ' ' + plural_(word.uploads, 'upload');
+    }
+
+    function gameTitle_(direction) {
+      return direction === 'en-de' ? 'English → German' : 'German → English';
+    }
+
+    function currentUser_() {
+      return String(readStore_(USER_KEY) || '').replace(/\s+/g, ' ').trim();
+    }
+
+    function readStore_(key) {
+      try {
+        return window.localStorage ? localStorage.getItem(key) : '';
+      } catch (e) {
+        return '';
+      }
+    }
+
+    function writeStore_(key, value) {
+      try {
+        if (window.localStorage) localStorage.setItem(key, value);
+      } catch (e) {}
+    }
+
+    function openWho_() {
+      var who = document.getElementById('who');
+      who.hidden = false;
+      setWhoStatus_('', false);
+      document.getElementById('player-name').value = currentUser_();
+      document.getElementById('player-name').focus();
+    }
+
+    function closeWho_() {
+      document.getElementById('who').hidden = true;
+      setWhoStatus_('', false);
+    }
+
+    function cancelWho_() {
+      closeWho_();
+      var route = parseRoute_();
+      if (route.name === 'de-en' || route.name === 'en-de') location.hash = '#words';
+    }
+
+    function savePlayerName_(event) {
+      event.preventDefault();
+      var name = String(document.getElementById('player-name').value || '').replace(/\s+/g, ' ').trim();
+      if (!name) {
+        setWhoStatus_('Add a name first.', true);
+        document.getElementById('player-name').focus();
+        return;
+      }
+      writeStore_(USER_KEY, name);
+      closeWho_();
+      var route = parseRoute_();
+      if (route.name === 'de-en' || route.name === 'en-de') show_();
+    }
+
+    function setWhoStatus_(text, isError) {
+      var el = document.getElementById('who-status');
+      el.textContent = text || '';
+      el.classList.toggle('is-error', !!isError && !!text);
+      el.hidden = !text;
+    }
+
+    function loadGame_(direction) {
+      if (game.direction !== direction) resetGameSession_();
+      game.direction = direction;
+      if (cache.words) {
+        state.words = cache.words;
+        loading = false;
+        renderGame_(direction);
+        return;
+      }
+      if (!serverReady_()) {
+        state.words = [];
+        loading = false;
+        renderGame_(direction);
+        return;
+      }
+      loading = true;
+      setHeading_(gameTitle_(direction), '');
+      setMeta_('Loading…');
+      clearGame_();
+      var id = ++requestId;
+      google.script.run
+        .withSuccessHandler(function (rows) {
+          if (id !== requestId) return;
+          loading = false;
+          cache.words = rows || [];
+          state.words = cache.words;
+          if (parseRoute_().name === 'de-en' || parseRoute_().name === 'en-de') {
+            renderGame_(parseRoute_().name);
+          }
+        })
+        .withFailureHandler(function (err) {
+          if (id !== requestId) return;
+          loading = false;
+          setMeta_('');
+          setGameEmpty_(err && err.message ? err.message : 'Could not load the sheet.', true);
+        })
+        .listWords();
+    }
+
+    function renderGame_(direction) {
+      hideAskLlm_();
+      var user = currentUser_();
+      setHeading_(gameTitle_(direction), user ? 'Playing as ' + user + '.' : '');
+      if (game.question && game.direction === direction) {
+        paintGame_();
+        return;
+      }
+      startGameQuestion_(direction);
+    }
+
+    function startGameQuestion_(direction) {
+      game.direction = direction;
+      game.answered = false;
+      game.question = makeGameQuestion_(state.words || [], direction);
+      if (!game.question) {
+        clearGame_();
+        setMeta_('');
+        setGameEmpty_(gameNeedMessage_(direction), false);
+        showMisses_(direction);
+        return;
+      }
+      paintGame_();
+    }
+
+    function nextGameQuestion_() {
+      var route = parseRoute_();
+      if (route.name !== 'de-en' && route.name !== 'en-de') return;
+      startGameQuestion_(route.name);
+    }
+
+    function paintGame_() {
+      var question = game.question;
+      if (!question) return;
+      setGameEmpty_('', false);
+      setMeta_(game.correct + ' / ' + game.total);
+      var prompt = document.getElementById('game-prompt');
+      prompt.hidden = false;
+      prompt.textContent = question.prompt;
+      var box = document.getElementById('game-options');
+      box.textContent = '';
+      question.options.forEach(function (option) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'card';
+        btn.textContent = option;
+        btn.disabled = game.answered;
+        if (game.answered) {
+          if (sameAnswer_(option, question.correct)) btn.classList.add('is-correct');
+          if (sameAnswer_(option, question.chosen) && !sameAnswer_(option, question.correct)) {
+            btn.classList.add('is-wrong');
+          }
+        }
+        btn.addEventListener('click', function () {
+          answerGame_(option);
+        });
+        box.appendChild(btn);
+      });
+      var feedback = document.getElementById('game-feedback');
+      var example = document.getElementById('game-example');
+      var next = document.getElementById('game-next');
+      if (!game.answered) {
+        feedback.hidden = true;
+        feedback.textContent = '';
+        example.hidden = true;
+        example.textContent = '';
+        next.hidden = true;
+        showMisses_(game.direction);
+        return;
+      }
+      var right = sameAnswer_(question.chosen, question.correct);
+      feedback.hidden = false;
+      feedback.classList.toggle('is-error', !right);
+      feedback.textContent = right ? 'Correct.' : 'The answer is ' + question.correct + '.';
+      example.textContent = question.example || '';
+      example.hidden = !question.example;
+      next.hidden = false;
+      showMisses_(game.direction);
+    }
+
+    function answerGame_(option) {
+      if (game.answered || !game.question) return;
+      game.answered = true;
+      game.total += 1;
+      game.question.chosen = option;
+      if (sameAnswer_(option, game.question.correct)) game.correct += 1;
+      else recordMiss_(game.question, game.direction, option);
+      paintGame_();
+    }
+
+    function makeGameQuestion_(rows, direction) {
+      var valid = validGameRows_(rows);
+      var answerField = direction === 'en-de' ? 'german' : 'english';
+      var promptField = direction === 'en-de' ? 'english' : 'german';
+      if (distinctAnswerCount_(valid, answerField) < 3) return null;
+      var order = shuffle_(valid.slice());
+      for (var i = 0; i < order.length; i++) {
+        var row = order[i];
+        var correct = String(row[answerField] || '').trim();
+        var wrongs = pickWrongAnswers_(valid, row, answerField, correct);
+        if (wrongs.length < 2) continue;
+        return {
+          row: row,
+          prompt: String(row[promptField] || '').trim(),
+          correct: correct,
+          example: String(row.example || '').trim(),
+          options: shuffle_([correct].concat(wrongs)),
+          chosen: ''
+        };
+      }
+      return null;
+    }
+
+    function validGameRows_(rows) {
+      return (rows || []).filter(function (row) {
+        return String(row && row.german || '').trim() && String(row && row.english || '').trim();
+      });
+    }
+
+    function distinctAnswerCount_(rows, field) {
+      var seen = {};
+      var count = 0;
+      (rows || []).forEach(function (row) {
+        var key = answerKey_(row && row[field]);
+        if (!key || seen[key]) return;
+        seen[key] = true;
+        count += 1;
+      });
+      return count;
+    }
+
+    function pickWrongAnswers_(rows, chosen, field, correct) {
+      var wrongs = [];
+      var pool = shuffle_((rows || []).slice());
+      for (var i = 0; i < pool.length && wrongs.length < 2; i++) {
+        if (pool[i] === chosen) continue;
+        var value = String(pool[i][field] || '').trim();
+        if (!value) continue;
+        if (sameAnswer_(value, correct)) continue;
+        if (wrongs.some(function (item) { return sameAnswer_(item, value); })) continue;
+        wrongs.push(value);
+      }
+      return wrongs;
+    }
+
+    function sameAnswer_(left, right) {
+      return answerKey_(left) === answerKey_(right);
+    }
+
+    function answerKey_(value) {
+      return String(value == null ? '' : value).trim().toLowerCase();
+    }
+
+    function shuffle_(items) {
+      var list = items || [];
+      for (var i = list.length - 1; i > 0; i--) {
+        var j = Math.floor(Math.random() * (i + 1));
+        var swap = list[i];
+        list[i] = list[j];
+        list[j] = swap;
+      }
+      return list;
+    }
+
+    function gameNeedMessage_(direction) {
+      if (direction === 'en-de') {
+        return 'Need at least 3 saved words with different German spellings to play.';
+      }
+      return 'Need at least 3 saved words with different English meanings to play.';
+    }
+
+    function resetGameSession_() {
+      game.direction = '';
+      game.question = null;
+      game.answered = false;
+      game.correct = 0;
+      game.total = 0;
+    }
+
+    function clearGame_() {
+      game.question = null;
+      game.answered = false;
+      document.getElementById('game-prompt').hidden = true;
+      document.getElementById('game-prompt').textContent = '';
+      document.getElementById('game-options').textContent = '';
+      document.getElementById('game-feedback').hidden = true;
+      document.getElementById('game-feedback').textContent = '';
+      document.getElementById('game-example').hidden = true;
+      document.getElementById('game-example').textContent = '';
+      document.getElementById('game-next').hidden = true;
+      setGameEmpty_('', false);
+    }
+
+    function setGameEmpty_(text, isError) {
+      var el = document.getElementById('game-empty');
+      el.textContent = text || '';
+      el.classList.toggle('is-error', !!isError && !!text);
+      el.hidden = !text;
+    }
+
+    function recordMiss_(question, direction, chosen) {
+      var user = currentUser_();
+      if (!user || !question) return;
+      var all = readMisses_();
+      var list = all[user] || [];
+      list.push({
+        german: question.row && question.row.german || '',
+        english: question.row && question.row.english || '',
+        direction: direction,
+        chosen: chosen || '',
+        at: new Date().toISOString()
+      });
+      all[user] = list;
+      writeStore_(MISS_KEY, JSON.stringify(all));
+    }
+
+    function readMisses_() {
+      try {
+        var parsed = JSON.parse(readStore_(MISS_KEY) || '{}');
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+      } catch (e) {
+        return {};
+      }
+    }
+
+    function showMisses_(direction) {
+      var el = document.getElementById('game-misses');
+      var user = currentUser_();
+      var list = user ? (readMisses_()[user] || []) : [];
+      var seen = {};
+      var labels = [];
+      list.forEach(function (item) {
+        if (!item || item.direction !== direction) return;
+        var label = direction === 'en-de' ? item.english : item.german;
+        var key = answerKey_(label);
+        if (!key || seen[key]) return;
+        seen[key] = true;
+        labels.push(String(label).trim());
+      });
+      if (!labels.length) {
+        el.hidden = true;
+        el.textContent = '';
+        return;
+      }
+      el.hidden = false;
+      el.textContent = 'Missed: ' + labels.join(', ');
     }
   </script>
 </body>
